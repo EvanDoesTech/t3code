@@ -36,8 +36,14 @@ interface PersistedTerminalUiStateStoreState {
 
 export function migratePersistedTerminalUiStateStoreState(
   persistedState: unknown,
-  _version: number,
+  version: number,
 ): PersistedTerminalUiStateStoreState {
+  // v5 moved terminals from per-thread to per-project ownership. Older entries
+  // are keyed by thread and can't be remapped to a project on the client, so a
+  // one-time reset is the clean migration (terminal UI state is ephemeral).
+  if (version < 5) {
+    return { terminalUiStateByThreadKey: {} };
+  }
   if (!persistedState || typeof persistedState !== "object") {
     return { terminalUiStateByThreadKey: {} };
   }
@@ -489,6 +495,31 @@ export function selectThreadTerminalUiState(
   );
 }
 
+export interface OpenTerminalOwnerEntry {
+  /** `${environmentId}:${ownerId}` — with per-project terminals this is a project key. */
+  readonly ownerKey: string;
+  readonly activeTerminalId: string;
+  readonly terminalIds: readonly string[];
+}
+
+/**
+ * Every owner (project, under per-project terminals) that currently has the
+ * terminal drawer open with at least one terminal. Drives the sidebar's
+ * open-terminals section. Sorted by owner key for a stable render order.
+ */
+export function selectOpenTerminalOwnerEntries(
+  terminalUiStateByThreadKey: Record<string, ThreadTerminalUiState>,
+): OpenTerminalOwnerEntry[] {
+  return Object.entries(terminalUiStateByThreadKey)
+    .filter(([, state]) => state.terminalOpen && state.terminalIds.length > 0)
+    .map(([ownerKey, state]) => ({
+      ownerKey,
+      activeTerminalId: state.activeTerminalId,
+      terminalIds: state.terminalIds,
+    }))
+    .sort((left, right) => left.ownerKey.localeCompare(right.ownerKey));
+}
+
 function updateTerminalUiStateByThreadKey(
   terminalUiStateByThreadKey: Record<string, ThreadTerminalUiState>,
   threadRef: ScopedThreadRef,
@@ -770,7 +801,7 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
     },
     {
       name: TERMINAL_UI_STATE_STORAGE_KEY,
-      version: 4,
+      version: 5,
       storage: createJSONStorage(createTerminalUiStateStorage),
       migrate: migratePersistedTerminalUiStateStoreState,
       partialize: (state) => ({

@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   type ResolvedKeybindingsConfig,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadId,
   type TurnId,
@@ -32,7 +33,8 @@ import {
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
-  parseScopedThreadKey,
+  parseScopedProjectKey,
+  scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
@@ -218,6 +220,7 @@ import { appendPreviewAnnotationPrompt } from "../lib/previewAnnotation";
 import { appendReviewCommentsToPrompt, type ReviewCommentContext } from "../reviewCommentContext";
 import { environmentCatalog } from "../connection/catalog";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { projectTerminalRef } from "../lib/projectTerminalRef";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
@@ -235,13 +238,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useEnvironments, usePrimaryEnvironment } from "../state/environments";
-import {
-  useProject,
-  useProjects,
-  useThread,
-  useThreadRefs,
-  useThreadShell,
-} from "../state/entities";
+import { useProject, useProjects, useThread, useThreadShell } from "../state/entities";
 import { environmentShell } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -422,6 +419,7 @@ const PreviewPanel = lazy(() =>
 const DiffPanel = lazy(() => import("./DiffPanel"));
 const FilePreviewPanel = lazy(() => import("./files/FilePreviewPanel"));
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
+const EMPTY_TERMINAL_ID_SET: ReadonlySet<string> = new Set();
 const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
   "textarea",
@@ -514,7 +512,8 @@ type ChatViewProps =
     };
 
 interface TerminalLaunchContext {
-  threadId: ThreadId;
+  /** Terminal owner id — the project id, since terminals are per-project. */
+  ownerId: ThreadId;
   cwd: string;
   worktreePath: string | null;
 }
@@ -626,8 +625,9 @@ function serverTerminalIdsStrictSubsetOfClient(
 }
 
 interface PersistentThreadTerminalDrawerProps {
-  threadRef: { environmentId: EnvironmentId; threadId: ThreadId };
-  threadId: ThreadId;
+  projectRef: ScopedProjectRef;
+  /** Terminal ids already shown in the active thread's right panel, filtered out to avoid double-attach. */
+  panelTerminalIds: ReadonlySet<string>;
   visible: boolean;
   launchContext: PersistentTerminalLaunchContext | null;
   focusRequestId: number;
@@ -640,8 +640,8 @@ interface PersistentThreadTerminalDrawerProps {
 }
 
 const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDrawer({
-  threadRef,
-  threadId,
+  projectRef,
+  panelTerminalIds,
   visible,
   launchContext,
   focusRequestId,
@@ -655,33 +655,18 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
   const openTerminal = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalMutation = useAtomCommand(terminalEnvironment.close, "terminal close");
-  const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
-  const serverThread = useThread(threadRef, { waitForShell: draftThread !== null });
-  const projectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
-    : draftThread
-      ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
-      : null;
+  // Terminals belong to a project: the PTY owner id is the project id and the
+  // terminal UI state is keyed by the project (shared across the project's threads).
+  const ownerRef = useMemo(() => projectTerminalRef(projectRef), [projectRef]);
+  const ownerId = ownerRef.threadId;
   const project = useProject(projectRef);
   const terminalUiState = useTerminalUiStateStore((state) =>
-    selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
+    selectThreadTerminalUiState(state.terminalUiStateByThreadKey, ownerRef),
   );
   const knownTerminalSessions = useKnownTerminalSessions({
-    environmentId: threadRef.environmentId,
-    threadId,
+    environmentId: ownerRef.environmentId,
+    threadId: ownerId,
   });
-  const panelSurfaces = useRightPanelStore(
-    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
-  );
-  const panelTerminalIds = useMemo(
-    () =>
-      new Set(
-        panelSurfaces.flatMap((surface) =>
-          surface.kind === "terminal" ? surface.terminalIds : [],
-        ),
-      ),
-    [panelSurfaces],
-  );
   const drawerTerminalSessions = useMemo(
     () =>
       knownTerminalSessions.filter((session) => !panelTerminalIds.has(session.target.terminalId)),
@@ -765,16 +750,11 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
     ) {
       return;
     }
-    reconcileTerminalIds(threadRef, serverOrderedTerminalIds);
-  }, [reconcileTerminalIds, serverOrderedTerminalIds, terminalUiState.terminalIds, threadRef]);
+    reconcileTerminalIds(ownerRef, serverOrderedTerminalIds);
+  }, [reconcileTerminalIds, serverOrderedTerminalIds, terminalUiState.terminalIds, ownerRef]);
   const [localFocusRequestId, setLocalFocusRequestId] = useState(0);
-  const worktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
-  const effectiveWorktreePath = useMemo(() => {
-    if (launchContext !== null) {
-      return launchContext.worktreePath;
-    }
-    return worktreePath;
-  }, [launchContext, worktreePath]);
+  // Per-project terminals run in the project root — no per-thread git worktree.
+  const effectiveWorktreePath = launchContext?.worktreePath ?? null;
   const cwd = useMemo(
     () =>
       launchContext?.cwd ??
@@ -806,9 +786,9 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
 
   const setTerminalHeight = useCallback(
     (height: number) => {
-      storeSetTerminalHeight(threadRef, height);
+      storeSetTerminalHeight(ownerRef, height);
     },
-    [storeSetTerminalHeight, threadRef],
+    [storeSetTerminalHeight, ownerRef],
   );
 
   const splitTerminal = useCallback(() => {
@@ -816,12 +796,12 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
       return;
     }
     const terminalId = nextTerminalId(allocatableTerminalIds);
-    storeSplitTerminal(threadRef, terminalId);
+    storeSplitTerminal(ownerRef, terminalId);
     bumpFocusRequestId();
     void openTerminal({
-      environmentId: threadRef.environmentId,
+      environmentId: ownerRef.environmentId,
       input: {
-        threadId,
+        threadId: ownerId,
         terminalId,
         cwd,
         ...(effectiveWorktreePath != null ? { worktreePath: effectiveWorktreePath } : {}),
@@ -835,8 +815,8 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
     effectiveWorktreePath,
     runtimeEnv,
     storeSplitTerminal,
-    threadId,
-    threadRef,
+    ownerId,
+    ownerRef,
     openTerminal,
   ]);
   const splitTerminalVertical = useCallback(() => {
@@ -844,12 +824,12 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
       return;
     }
     const terminalId = nextTerminalId(allocatableTerminalIds);
-    storeSplitTerminalVertical(threadRef, terminalId);
+    storeSplitTerminalVertical(ownerRef, terminalId);
     bumpFocusRequestId();
     void openTerminal({
-      environmentId: threadRef.environmentId,
+      environmentId: ownerRef.environmentId,
       input: {
-        threadId,
+        threadId: ownerId,
         terminalId,
         cwd,
         ...(effectiveWorktreePath != null ? { worktreePath: effectiveWorktreePath } : {}),
@@ -864,8 +844,8 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
     openTerminal,
     runtimeEnv,
     storeSplitTerminalVertical,
-    threadId,
-    threadRef,
+    ownerId,
+    ownerRef,
   ]);
 
   const createNewTerminal = useCallback(() => {
@@ -873,12 +853,12 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
       return;
     }
     const terminalId = nextTerminalId(allocatableTerminalIds);
-    storeNewTerminal(threadRef, terminalId);
+    storeNewTerminal(ownerRef, terminalId);
     bumpFocusRequestId();
     void openTerminal({
-      environmentId: threadRef.environmentId,
+      environmentId: ownerRef.environmentId,
       input: {
-        threadId,
+        threadId: ownerId,
         terminalId,
         cwd,
         ...(effectiveWorktreePath != null ? { worktreePath: effectiveWorktreePath } : {}),
@@ -892,32 +872,32 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
     allocatableTerminalIds,
     runtimeEnv,
     storeNewTerminal,
-    threadId,
-    threadRef,
+    ownerId,
+    ownerRef,
     openTerminal,
   ]);
 
   const activateTerminal = useCallback(
     (terminalId: string) => {
-      storeSetActiveTerminal(threadRef, terminalId);
+      storeSetActiveTerminal(ownerRef, terminalId);
       bumpFocusRequestId();
     },
-    [bumpFocusRequestId, storeSetActiveTerminal, threadRef],
+    [bumpFocusRequestId, storeSetActiveTerminal, ownerRef],
   );
 
   const closeTerminal = useCallback(
     (terminalId: string) => {
       const fallbackExitWrite = () =>
         writeTerminal({
-          environmentId: threadRef.environmentId,
-          input: { threadId, terminalId, data: "exit\n" },
+          environmentId: ownerRef.environmentId,
+          input: { threadId: ownerId, terminalId, data: "exit\n" },
         });
 
       void (async () => {
         const closeResult = await closeTerminalMutation({
-          environmentId: threadRef.environmentId,
+          environmentId: ownerRef.environmentId,
           input: {
-            threadId,
+            threadId: ownerId,
             terminalId,
             deleteHistory: true,
           },
@@ -927,14 +907,14 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
         }
       })();
 
-      storeCloseTerminal(threadRef, terminalId);
+      storeCloseTerminal(ownerRef, terminalId);
       bumpFocusRequestId();
     },
     [
       bumpFocusRequestId,
       storeCloseTerminal,
-      threadId,
-      threadRef,
+      ownerId,
+      ownerRef,
       closeTerminalMutation,
       writeTerminal,
     ],
@@ -957,8 +937,8 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
   return (
     <div className={visible ? undefined : "hidden"}>
       <ThreadTerminalDrawer
-        threadRef={threadRef}
-        threadId={threadId}
+        threadRef={ownerRef}
+        threadId={ownerId}
         cwd={cwd}
         worktreePath={effectiveWorktreePath}
         runtimeEnv={runtimeEnv}
@@ -1032,37 +1012,26 @@ const PersistentThreadTerminalPanel = memo(function PersistentThreadTerminalPane
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
   const project = useProject(projectRef);
+  // Terminals are per-project: attach to the project owner id and run in the
+  // project root, regardless of which thread this panel is mounted under.
+  const ownerRef = useMemo(
+    () => (projectRef ? projectTerminalRef(projectRef) : null),
+    [projectRef?.environmentId, projectRef?.projectId],
+  );
   const knownTerminalSessions = useKnownTerminalSessions({
-    environmentId: threadRef.environmentId,
-    threadId: threadRef.threadId,
+    environmentId: ownerRef?.environmentId ?? null,
+    threadId: ownerRef?.threadId ?? null,
   });
-  const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
-  const activeSummary =
-    knownTerminalSessions.find((session) => session.target.terminalId === surface.activeTerminalId)
-      ?.state.summary ?? null;
-  const worktreePath =
-    launchContext?.worktreePath ?? activeSummary?.worktreePath ?? threadWorktreePath;
   const cwd = useMemo(
-    () =>
-      launchContext?.cwd ??
-      activeSummary?.cwd ??
-      (project
-        ? projectScriptCwd({
-            project: { cwd: project.workspaceRoot },
-            worktreePath,
-          })
-        : null),
-    [activeSummary?.cwd, launchContext?.cwd, project, worktreePath],
+    () => launchContext?.cwd ?? (project ? project.workspaceRoot : null),
+    [launchContext?.cwd, project],
   );
   const runtimeEnv = useMemo(
     () =>
       project
-        ? projectScriptRuntimeEnv({
-            project: { cwd: project.workspaceRoot },
-            worktreePath,
-          })
+        ? projectScriptRuntimeEnv({ project: { cwd: project.workspaceRoot }, worktreePath: null })
         : {},
-    [project, worktreePath],
+    [project],
   );
   const terminalLabelsById = useMemo(() => {
     const labels = new Map<string, string>();
@@ -1083,50 +1052,26 @@ const PersistentThreadTerminalPanel = memo(function PersistentThreadTerminalPane
         readonly runtimeEnv: Record<string, string>;
       }
     >();
+    if (!project || !cwd) return locations;
     for (const terminalId of surface.terminalIds) {
-      const summary =
-        knownTerminalSessions.find((session) => session.target.terminalId === terminalId)?.state
-          .summary ?? null;
-      const terminalWorktreePath =
-        launchContext?.worktreePath ?? summary?.worktreePath ?? threadWorktreePath;
-      const terminalCwd =
-        launchContext?.cwd ??
-        summary?.cwd ??
-        (project
-          ? projectScriptCwd({
-              project: { cwd: project.workspaceRoot },
-              worktreePath: terminalWorktreePath,
-            })
-          : null);
-      if (!terminalCwd || !project) continue;
       locations.set(terminalId, {
-        cwd: terminalCwd,
-        worktreePath: terminalWorktreePath,
-        runtimeEnv: projectScriptRuntimeEnv({
-          project: { cwd: project.workspaceRoot },
-          worktreePath: terminalWorktreePath,
-        }),
+        cwd,
+        worktreePath: null,
+        runtimeEnv,
       });
     }
     return locations;
-  }, [
-    knownTerminalSessions,
-    launchContext?.cwd,
-    launchContext?.worktreePath,
-    project,
-    surface.terminalIds,
-    threadWorktreePath,
-  ]);
+  }, [cwd, project, runtimeEnv, surface.terminalIds]);
 
-  if (!project || !cwd) return null;
+  if (!project || !cwd || !ownerRef) return null;
 
   return (
     <ThreadTerminalDrawer
       mode="panel"
-      threadRef={threadRef}
-      threadId={threadRef.threadId}
+      threadRef={ownerRef}
+      threadId={ownerRef.threadId}
       cwd={cwd}
-      worktreePath={worktreePath}
+      worktreePath={null}
       runtimeEnv={runtimeEnv}
       height={0}
       terminalIds={surface.terminalIds}
@@ -1393,14 +1338,24 @@ function ChatViewContent(props: ChatViewProps) {
     return () => observer.disconnect();
   }, [composerOverlayElement]);
 
+  // Terminals belong to a project, so their UI state is keyed by the project the
+  // routed thread lives in — shared across every thread in that project.
+  const routeProjectRef = activeServerThread
+    ? scopeProjectRef(activeServerThread.environmentId, activeServerThread.projectId)
+    : draftThread
+      ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
+      : null;
+  const routeProjectTerminalRef = routeProjectRef ? projectTerminalRef(routeProjectRef) : null;
+  const routeProjectTerminalKey = routeProjectTerminalRef
+    ? scopedThreadKey(routeProjectTerminalRef)
+    : null;
   const terminalUiState = useTerminalUiStateStore((state) =>
-    selectThreadTerminalUiState(state.terminalUiStateByThreadKey, routeThreadRef),
+    selectThreadTerminalUiState(state.terminalUiStateByThreadKey, routeProjectTerminalRef),
   );
-  const openTerminalThreadKeys = useTerminalUiStateStore(
+  const openTerminalOwnerKeys = useTerminalUiStateStore(
     useShallow((state) =>
-      Object.entries(state.terminalUiStateByThreadKey).flatMap(
-        ([nextThreadKey, nextTerminalUiState]) =>
-          nextTerminalUiState.terminalOpen ? [nextThreadKey] : [],
+      Object.entries(state.terminalUiStateByThreadKey).flatMap(([ownerKey, nextTerminalUiState]) =>
+        nextTerminalUiState.terminalOpen ? [ownerKey] : [],
       ),
     ),
   );
@@ -1411,22 +1366,19 @@ function ChatViewContent(props: ChatViewProps) {
   const storeNewTerminal = useTerminalUiStateStore((s) => s.newTerminal);
   const storeSetActiveTerminal = useTerminalUiStateStore((s) => s.setActiveTerminal);
   const storeCloseTerminal = useTerminalUiStateStore((s) => s.closeTerminal);
-  const serverThreadRefs = useThreadRefs();
-  const serverThreadKeys = useMemo(() => serverThreadRefs.map(scopedThreadKey), [serverThreadRefs]);
-  const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
-  const draftThreadKeys = useMemo(
-    () =>
-      Object.values(draftThreadsByThreadKey).map((draftThread) =>
-        scopedThreadKey(scopeThreadRef(draftThread.environmentId, draftThread.threadId)),
-      ),
-    [draftThreadsByThreadKey],
+  const allProjects = useProjects();
+  // A project owner key never orphans on thread delete, so mount a background
+  // drawer for every open project that still exists.
+  const existingProjectTerminalKeys = useMemo(
+    () => new Set(allProjects.map((p) => scopedProjectKey(scopeProjectRef(p.environmentId, p.id)))),
+    [allProjects],
   );
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
-  const mountedTerminalThreadRefs = useMemo(
+  const mountedTerminalProjectRefs = useMemo(
     () =>
-      mountedTerminalThreadKeys.flatMap((mountedThreadKey) => {
-        const mountedThreadRef = parseScopedThreadKey(mountedThreadKey);
-        return mountedThreadRef ? [{ key: mountedThreadKey, threadRef: mountedThreadRef }] : [];
+      mountedTerminalThreadKeys.flatMap((mountedOwnerKey) => {
+        const mountedProjectRef = parseScopedProjectKey(mountedOwnerKey);
+        return mountedProjectRef ? [{ key: mountedOwnerKey, projectRef: mountedProjectRef }] : [];
       }),
     [mountedTerminalThreadKeys],
   );
@@ -1505,22 +1457,33 @@ function ChatViewContent(props: ChatViewProps) {
   const canCheckoutPullRequestIntoThread = isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
   const activeThreadEnvironmentId = activeThread?.environmentId ?? null;
+  // Owner ref for the active project's terminals (stable while the project is
+  // unchanged); terminals are per-project, so all terminal reads/writes below
+  // target this owner id (= the project id) rather than the thread id.
+  const activeProjectTerminalRef = useMemo(
+    () =>
+      activeThread
+        ? projectTerminalRef(scopeProjectRef(activeThread.environmentId, activeThread.projectId))
+        : null,
+    [activeThread?.environmentId, activeThread?.projectId],
+  );
+  const activeProjectTerminalOwnerId = activeProjectTerminalRef?.threadId ?? null;
   const runningTerminalIds = useThreadRunningTerminalIds({
-    environmentId: activeThread?.environmentId ?? null,
-    threadId: activeThreadId,
+    environmentId: activeProjectTerminalRef?.environmentId ?? null,
+    threadId: activeProjectTerminalOwnerId,
   });
   const activeThreadKnownSessionsRaw = useKnownTerminalSessions({
-    environmentId: activeThread?.environmentId ?? null,
-    threadId: activeThreadId,
+    environmentId: activeProjectTerminalRef?.environmentId ?? null,
+    threadId: activeProjectTerminalOwnerId,
   });
   const activeThreadKnownSessions = useMemo(() => {
-    if (activeThreadId === null) {
+    if (activeProjectTerminalOwnerId === null) {
       return [];
     }
     return activeThreadKnownSessionsRaw.filter(
-      (session) => session.target.threadId === activeThreadId,
+      (session) => session.target.threadId === activeProjectTerminalOwnerId,
     );
-  }, [activeThreadId, activeThreadKnownSessionsRaw]);
+  }, [activeProjectTerminalOwnerId, activeThreadKnownSessionsRaw]);
   const activeServerOrderedTerminalIds = useMemo(
     () => activeThreadKnownSessions.map((session) => session.target.terminalId),
     [activeThreadKnownSessions],
@@ -1564,6 +1527,18 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
+  );
+  // Terminal ids already shown in the active thread's right panel. The active
+  // project's background drawer filters these out so a terminal is never
+  // attached twice (once in the panel, once in the bottom drawer).
+  const activePanelTerminalIds = useMemo(
+    () =>
+      new Set(
+        rightPanelState.surfaces.flatMap((surface) =>
+          surface.kind === "terminal" ? surface.terminalIds : [],
+        ),
+      ),
+    [rightPanelState.surfaces],
   );
   const [pullRequestTabStatuses, setPullRequestTabStatuses] = useState<
     Record<string, PullRequestTabStatus>
@@ -1627,10 +1602,10 @@ function ChatViewContent(props: ChatViewProps) {
     previewPanelOpen,
   ]);
 
-  const existingOpenTerminalThreadKeys = useMemo(() => {
-    const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
-    return openTerminalThreadKeys.filter((nextThreadKey) => existingThreadKeys.has(nextThreadKey));
-  }, [draftThreadKeys, openTerminalThreadKeys, serverThreadKeys]);
+  const existingOpenTerminalOwnerKeys = useMemo(
+    () => openTerminalOwnerKeys.filter((ownerKey) => existingProjectTerminalKeys.has(ownerKey)),
+    [existingProjectTerminalKeys, openTerminalOwnerKeys],
+  );
   const activeLatestTurn = activeThread?.latestTurn ?? null;
   // Reading a finished thread clears the sidebar's Done badge. The visit is
   // stamped at the turn's completion time — not now/updatedAt — so it clears
@@ -1654,9 +1629,9 @@ function ChatViewContent(props: ChatViewProps) {
     setMountedTerminalThreadKeys((currentThreadIds) => {
       const nextThreadIds = reconcileMountedTerminalThreadIds({
         currentThreadIds,
-        openThreadIds: existingOpenTerminalThreadKeys,
-        activeThreadId: activeThreadKey,
-        activeThreadTerminalOpen: Boolean(activeThreadKey && terminalUiState.terminalOpen),
+        openThreadIds: existingOpenTerminalOwnerKeys,
+        activeThreadId: routeProjectTerminalKey,
+        activeThreadTerminalOpen: Boolean(routeProjectTerminalKey && terminalUiState.terminalOpen),
         maxHiddenThreadCount: MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
       });
       return currentThreadIds.length === nextThreadIds.length &&
@@ -1664,7 +1639,7 @@ function ChatViewContent(props: ChatViewProps) {
         ? currentThreadIds
         : nextThreadIds;
     });
-  }, [activeThreadKey, existingOpenTerminalThreadKeys, terminalUiState.terminalOpen]);
+  }, [routeProjectTerminalKey, existingOpenTerminalOwnerKeys, terminalUiState.terminalOpen]);
   const latestTurnSettled = isLatestTurnSettled(activeLatestTurn, activeThread?.session ?? null);
   const activeProjectRef = activeThread
     ? scopeProjectRef(activeThread.environmentId, activeThread.projectId)
@@ -1717,8 +1692,8 @@ function ChatViewContent(props: ChatViewProps) {
   }, [activeEnvironmentBootstrapComplete, activeProject, activeThreadRef]);
 
   // Compute the list of environments this logical project spans, used to
-  // drive the environment picker in BranchToolbar.
-  const allProjects = useProjects();
+  // drive the environment picker in BranchToolbar. `allProjects` is resolved
+  // above (it also feeds the per-project terminal mount reconciliation).
   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
   useEffect(() => {
     if (!clientSettingsHydrated || !activeThreadRef || !activeProject) return;
@@ -2623,7 +2598,9 @@ function ChatViewContent(props: ChatViewProps) {
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
   const activeTerminalLaunchContext =
-    terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
+    terminalUiLaunchContext?.ownerId === activeProjectTerminalRef?.threadId
+      ? terminalUiLaunchContext
+      : null;
   // Default true while loading to avoid toolbar flicker.
   const isGitRepo = gitStatusQuery.data?.isRepo ?? true;
   const showComposerContextStrip = shouldShowComposerContextStrip({
@@ -2758,34 +2735,33 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const setTerminalOpen = useCallback(
     (open: boolean) => {
-      if (!activeThreadRef) return;
-      storeSetTerminalOpen(activeThreadRef, open);
+      if (!activeProjectTerminalRef) return;
+      storeSetTerminalOpen(activeProjectTerminalRef, open);
     },
-    [activeThreadRef, storeSetTerminalOpen],
+    [activeProjectTerminalRef, storeSetTerminalOpen],
   );
   const toggleTerminalVisibility = useCallback(() => {
-    if (!activeThreadRef) return;
+    if (!activeProjectTerminalRef) return;
     const nextOpen = !terminalUiState.terminalOpen;
     if (nextOpen && terminalUiState.terminalIds.length === 0) {
-      if (!activeThreadId || !activeProject) {
+      if (!activeProject) {
         return;
       }
-      const cwdForOpen = gitCwd ?? activeProject.workspaceRoot;
+      const cwdForOpen = activeProject.workspaceRoot;
       if (!cwdForOpen) {
         return;
       }
       const terminalId = nextTerminalId(allocatableActiveTerminalIds);
-      storeEnsureTerminal(activeThreadRef, terminalId, { open: true });
+      storeEnsureTerminal(activeProjectTerminalRef, terminalId, { open: true });
       void openTerminal({
-        environmentId,
+        environmentId: activeProjectTerminalRef.environmentId,
         input: {
-          threadId: activeThreadId,
+          threadId: activeProjectTerminalRef.threadId,
           terminalId,
           cwd: cwdForOpen,
-          ...(activeThreadWorktreePath != null ? { worktreePath: activeThreadWorktreePath } : {}),
           env: projectScriptRuntimeEnv({
             project: { cwd: activeProject.workspaceRoot },
-            worktreePath: activeThreadWorktreePath,
+            worktreePath: null,
           }),
         },
       });
@@ -2794,12 +2770,8 @@ function ChatViewContent(props: ChatViewProps) {
     setTerminalOpen(nextOpen);
   }, [
     activeProject,
-    activeThreadId,
-    activeThreadRef,
-    activeThreadWorktreePath,
+    activeProjectTerminalRef,
     allocatableActiveTerminalIds,
-    environmentId,
-    gitCwd,
     openTerminal,
     setTerminalOpen,
     storeEnsureTerminal,
@@ -2808,96 +2780,86 @@ function ChatViewContent(props: ChatViewProps) {
   ]);
   const splitTerminal = useCallback(
     (direction: "horizontal" | "vertical" = "horizontal") => {
-      if (!activeThreadRef || hasReachedSplitLimit || !activeThreadId || !activeProject) {
+      if (!activeProjectTerminalRef || hasReachedSplitLimit || !activeProject) {
         return;
       }
-      const cwdForOpen = gitCwd ?? activeProject.workspaceRoot;
+      const cwdForOpen = activeProject.workspaceRoot;
       if (!cwdForOpen) {
         return;
       }
       const terminalId = nextTerminalId(allocatableActiveTerminalIds);
       if (direction === "vertical") {
-        storeSplitTerminalVertical(activeThreadRef, terminalId);
+        storeSplitTerminalVertical(activeProjectTerminalRef, terminalId);
       } else {
-        storeSplitTerminal(activeThreadRef, terminalId);
+        storeSplitTerminal(activeProjectTerminalRef, terminalId);
       }
       setTerminalFocusRequestId((value) => value + 1);
       void openTerminal({
-        environmentId,
+        environmentId: activeProjectTerminalRef.environmentId,
         input: {
-          threadId: activeThreadId,
+          threadId: activeProjectTerminalRef.threadId,
           terminalId,
           cwd: cwdForOpen,
-          ...(activeThreadWorktreePath != null ? { worktreePath: activeThreadWorktreePath } : {}),
           env: projectScriptRuntimeEnv({
             project: { cwd: activeProject.workspaceRoot },
-            worktreePath: activeThreadWorktreePath,
+            worktreePath: null,
           }),
         },
       });
     },
     [
       activeProject,
-      activeThreadId,
+      activeProjectTerminalRef,
       allocatableActiveTerminalIds,
-      activeThreadRef,
       openTerminal,
-      activeThreadWorktreePath,
-      environmentId,
-      gitCwd,
       hasReachedSplitLimit,
       storeSplitTerminal,
       storeSplitTerminalVertical,
     ],
   );
   const createNewTerminal = useCallback(() => {
-    if (!activeThreadRef || !activeThreadId || !activeProject) {
+    if (!activeProjectTerminalRef || !activeProject) {
       return;
     }
-    const cwdForOpen = gitCwd ?? activeProject.workspaceRoot;
+    const cwdForOpen = activeProject.workspaceRoot;
     if (!cwdForOpen) {
       return;
     }
     const terminalId = nextTerminalId(allocatableActiveTerminalIds);
-    storeNewTerminal(activeThreadRef, terminalId);
+    storeNewTerminal(activeProjectTerminalRef, terminalId);
     setTerminalFocusRequestId((value) => value + 1);
     void openTerminal({
-      environmentId,
+      environmentId: activeProjectTerminalRef.environmentId,
       input: {
-        threadId: activeThreadId,
+        threadId: activeProjectTerminalRef.threadId,
         terminalId,
         cwd: cwdForOpen,
-        ...(activeThreadWorktreePath != null ? { worktreePath: activeThreadWorktreePath } : {}),
         env: projectScriptRuntimeEnv({
           project: { cwd: activeProject.workspaceRoot },
-          worktreePath: activeThreadWorktreePath,
+          worktreePath: null,
         }),
       },
     });
   }, [
     activeProject,
-    activeThreadId,
+    activeProjectTerminalRef,
     allocatableActiveTerminalIds,
-    activeThreadRef,
     openTerminal,
-    activeThreadWorktreePath,
-    environmentId,
-    gitCwd,
     storeNewTerminal,
   ]);
   const closeTerminal = useCallback(
     (terminalId: string) => {
-      if (!activeThreadId || !activeThreadRef) return;
+      if (!activeProjectTerminalRef) return;
       const fallbackExitWrite = () =>
         writeTerminal({
-          environmentId,
-          input: { threadId: activeThreadId, terminalId, data: "exit\n" },
+          environmentId: activeProjectTerminalRef.environmentId,
+          input: { threadId: activeProjectTerminalRef.threadId, terminalId, data: "exit\n" },
         });
       void (async () => {
         const closeResult = await closeTerminalMutation({
-          environmentId,
+          environmentId: activeProjectTerminalRef.environmentId,
           input: {
-            threadId: activeThreadId,
+            threadId: activeProjectTerminalRef.threadId,
             terminalId,
             deleteHistory: true,
           },
@@ -2906,17 +2868,10 @@ function ChatViewContent(props: ChatViewProps) {
           await fallbackExitWrite();
         }
       })();
-      storeCloseTerminal(activeThreadRef, terminalId);
+      storeCloseTerminal(activeProjectTerminalRef, terminalId);
       setTerminalFocusRequestId((value) => value + 1);
     },
-    [
-      activeThreadId,
-      activeThreadRef,
-      closeTerminalMutation,
-      environmentId,
-      storeCloseTerminal,
-      writeTerminal,
-    ],
+    [activeProjectTerminalRef, closeTerminalMutation, storeCloseTerminal, writeTerminal],
   );
   const runProjectScript = useCallback(
     async (
@@ -2929,30 +2884,30 @@ function ChatViewContent(props: ChatViewProps) {
         rememberAsLastInvoked?: boolean;
       },
     ) => {
-      if (!activeThreadId || !activeProject || !activeThread) return;
+      if (!activeThreadId || !activeProject || !activeThread || !activeProjectTerminalRef) return;
       if (options?.rememberAsLastInvoked !== false) {
         setLastInvokedScriptByProjectId((current) => {
           if (current[activeProject.id] === script.id) return current;
           return { ...current, [activeProject.id]: script.id };
         });
       }
-      const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
+      // Per-project terminals run in the project root, so scripts do too (no
+      // per-thread worktree) unless a caller passes an explicit cwd/worktree.
+      const targetCwd = options?.cwd ?? activeProject.workspaceRoot;
       const baseTerminalId =
         terminalUiState.activeTerminalId || activeKnownTerminalIds[0] || DEFAULT_THREAD_TERMINAL_ID;
       const isBaseTerminalBusy = runningTerminalIds.includes(baseTerminalId);
       const wantsNewTerminal = Boolean(options?.preferNewTerminal) || isBaseTerminalBusy;
       const shouldCreateNewTerminal = wantsNewTerminal;
-      const targetWorktreePath = options?.worktreePath ?? activeThread.worktreePath ?? null;
+      const targetWorktreePath = options?.worktreePath ?? null;
+      const terminalOwnerId = activeProjectTerminalRef.threadId;
 
       setTerminalUiLaunchContext({
-        threadId: activeThreadId,
+        ownerId: terminalOwnerId,
         cwd: targetCwd,
         worktreePath: targetWorktreePath,
       });
       setTerminalOpen(true);
-      if (!activeThreadRef) {
-        return;
-      }
       setTerminalFocusRequestId((value) => value + 1);
 
       const runtimeEnv = projectScriptRuntimeEnv({
@@ -2967,7 +2922,7 @@ function ChatViewContent(props: ChatViewProps) {
         : baseTerminalId;
       const openTerminalInput: TerminalOpenInput = shouldCreateNewTerminal
         ? {
-            threadId: activeThreadId,
+            threadId: terminalOwnerId,
             terminalId: targetTerminalId,
             cwd: targetCwd,
             ...(targetWorktreePath !== null ? { worktreePath: targetWorktreePath } : {}),
@@ -2976,7 +2931,7 @@ function ChatViewContent(props: ChatViewProps) {
             rows: SCRIPT_TERMINAL_ROWS,
           }
         : {
-            threadId: activeThreadId,
+            threadId: terminalOwnerId,
             terminalId: targetTerminalId,
             cwd: targetCwd,
             ...(targetWorktreePath !== null ? { worktreePath: targetWorktreePath } : {}),
@@ -2984,12 +2939,15 @@ function ChatViewContent(props: ChatViewProps) {
           };
 
       if (shouldCreateNewTerminal) {
-        storeNewTerminal(activeThreadRef, targetTerminalId);
+        storeNewTerminal(activeProjectTerminalRef, targetTerminalId);
       } else {
-        storeSetActiveTerminal(activeThreadRef, targetTerminalId);
+        storeSetActiveTerminal(activeProjectTerminalRef, targetTerminalId);
       }
 
-      const openResult = await openTerminal({ environmentId, input: openTerminalInput });
+      const openResult = await openTerminal({
+        environmentId: activeProjectTerminalRef.environmentId,
+        input: openTerminalInput,
+      });
       if (openResult._tag === "Failure") {
         if (!isAtomCommandInterrupted(openResult)) {
           const error = squashAtomCommandFailure(openResult);
@@ -3002,9 +2960,9 @@ function ChatViewContent(props: ChatViewProps) {
       }
 
       const writeResult = await writeTerminal({
-        environmentId,
+        environmentId: activeProjectTerminalRef.environmentId,
         input: {
-          threadId: activeThreadId,
+          threadId: terminalOwnerId,
           terminalId: targetTerminalId,
           data: `${script.command}\r`,
         },
@@ -3019,16 +2977,14 @@ function ChatViewContent(props: ChatViewProps) {
     },
     [
       activeProject,
+      activeProjectTerminalRef,
       activeThread,
       activeThreadId,
-      activeThreadRef,
-      gitCwd,
       setTerminalOpen,
       setThreadError,
       storeNewTerminal,
       storeSetActiveTerminal,
       setLastInvokedScriptByProjectId,
-      environmentId,
       openTerminal,
       activeKnownTerminalIds,
       allocatableActiveTerminalIds,
@@ -3284,72 +3240,66 @@ function ChatViewContent(props: ChatViewProps) {
     }
   }, [activeThreadRef]);
   const addTerminalSurface = useCallback(() => {
-    if (!activeThreadRef || !activeThreadId || !activeProject) return;
-    const cwd = gitCwd ?? activeProject.workspaceRoot;
+    if (!activeThreadRef || !activeProject || !activeProjectTerminalRef) return;
+    const cwd = activeProject.workspaceRoot;
     const terminalId = nextTerminalId(allocatableActiveTerminalIds);
     useRightPanelStore.getState().openTerminal(activeThreadRef, terminalId);
     setTerminalFocusRequestId((value) => value + 1);
     void openTerminal({
-      environmentId: activeThreadRef.environmentId,
+      environmentId: activeProjectTerminalRef.environmentId,
       input: {
-        threadId: activeThreadId,
+        threadId: activeProjectTerminalRef.threadId,
         terminalId,
         cwd,
-        ...(activeThreadWorktreePath != null ? { worktreePath: activeThreadWorktreePath } : {}),
         env: projectScriptRuntimeEnv({
           project: { cwd: activeProject.workspaceRoot },
-          worktreePath: activeThreadWorktreePath,
+          worktreePath: null,
         }),
       },
     });
   }, [
     activeProject,
-    activeThreadId,
+    activeProjectTerminalRef,
     activeThreadRef,
-    activeThreadWorktreePath,
     allocatableActiveTerminalIds,
-    gitCwd,
     openTerminal,
   ]);
   const splitPanelTerminal = useCallback(
     (direction: "horizontal" | "vertical" = "horizontal") => {
       if (
         !activeThreadRef ||
-        !activeThreadId ||
         !activeProject ||
+        !activeProjectTerminalRef ||
         activeRightPanelSurface?.kind !== "terminal" ||
         activeRightPanelSurface.terminalIds.length >= MAX_TERMINALS_PER_GROUP
       ) {
         return;
       }
       const terminalId = nextTerminalId(allocatableActiveTerminalIds);
-      const cwd = gitCwd ?? activeProject.workspaceRoot;
+      const cwd = activeProject.workspaceRoot;
       useRightPanelStore
         .getState()
         .splitTerminal(activeThreadRef, activeRightPanelSurface.id, terminalId, direction);
       setTerminalFocusRequestId((value) => value + 1);
       void openTerminal({
-        environmentId: activeThreadRef.environmentId,
+        environmentId: activeProjectTerminalRef.environmentId,
         input: {
-          threadId: activeThreadId,
+          threadId: activeProjectTerminalRef.threadId,
           terminalId,
           cwd,
-          ...(activeThreadWorktreePath != null ? { worktreePath: activeThreadWorktreePath } : {}),
           env: projectScriptRuntimeEnv({
             project: { cwd: activeProject.workspaceRoot },
-            worktreePath: activeThreadWorktreePath,
+            worktreePath: null,
           }),
         },
       });
     },
     [
       activeProject,
+      activeProjectTerminalRef,
       activeRightPanelSurface,
-      activeThreadId,
       activeThreadRef,
-      activeThreadWorktreePath,
       allocatableActiveTerminalIds,
-      gitCwd,
       openTerminal,
     ],
   );
@@ -3368,18 +3318,29 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const closePanelTerminal = useCallback(
     (terminalId: string) => {
-      if (!activeThreadRef || activeRightPanelSurface?.kind !== "terminal") return;
+      if (
+        !activeThreadRef ||
+        !activeProjectTerminalRef ||
+        activeRightPanelSurface?.kind !== "terminal"
+      )
+        return;
       void closeTerminalMutation({
-        environmentId: activeThreadRef.environmentId,
-        input: { threadId: activeThreadRef.threadId, terminalId, deleteHistory: true },
+        environmentId: activeProjectTerminalRef.environmentId,
+        input: { threadId: activeProjectTerminalRef.threadId, terminalId, deleteHistory: true },
       });
-      storeCloseTerminal(activeThreadRef, terminalId);
+      storeCloseTerminal(activeProjectTerminalRef, terminalId);
       useRightPanelStore
         .getState()
         .closeTerminal(activeThreadRef, activeRightPanelSurface.id, terminalId);
       setTerminalFocusRequestId((value) => value + 1);
     },
-    [activeRightPanelSurface, activeThreadRef, closeTerminalMutation, storeCloseTerminal],
+    [
+      activeProjectTerminalRef,
+      activeRightPanelSurface,
+      activeThreadRef,
+      closeTerminalMutation,
+      storeCloseTerminal,
+    ],
   );
   const activateRightPanelSurface = useCallback(
     (surface: RightPanelSurface) => {
@@ -3423,18 +3384,23 @@ function ChatViewContent(props: ChatViewProps) {
             threadRef: activeThreadRef,
           });
         }
-        if (surface.kind === "terminal") {
+        if (surface.kind === "terminal" && activeProjectTerminalRef) {
           for (const terminalId of surface.terminalIds) {
-            storeCloseTerminal(activeThreadRef, terminalId);
+            storeCloseTerminal(activeProjectTerminalRef, terminalId);
             void closeTerminalMutation({
-              environmentId: activeThreadRef.environmentId,
-              input: { threadId: activeThreadRef.threadId, terminalId, deleteHistory: true },
+              environmentId: activeProjectTerminalRef.environmentId,
+              input: {
+                threadId: activeProjectTerminalRef.threadId,
+                terminalId,
+                deleteHistory: true,
+              },
             });
           }
         }
       }
     },
     [
+      activeProjectTerminalRef,
       activeThreadRef,
       activePreviewState.sessions,
       closePreview,
@@ -4556,47 +4522,42 @@ function ChatViewContent(props: ChatViewProps) {
   }, [canOverrideServerThreadEnvMode]);
 
   useEffect(() => {
-    if (!activeThreadId) {
+    if (!activeProjectTerminalRef) {
       setTerminalUiLaunchContext(null);
       return;
     }
     setTerminalUiLaunchContext((current) => {
       if (!current) return current;
-      if (current.threadId === activeThreadId) return current;
+      if (current.ownerId === activeProjectTerminalRef.threadId) return current;
       return null;
     });
-  }, [activeThreadId]);
+  }, [activeProjectTerminalRef]);
 
   useEffect(() => {
-    if (!activeThreadId || !activeProjectCwd) {
+    if (!activeProjectTerminalRef || !activeProjectCwd) {
       return;
     }
     setTerminalUiLaunchContext((current) => {
-      if (!current || current.threadId !== activeThreadId) {
+      if (!current || current.ownerId !== activeProjectTerminalRef.threadId) {
         return current;
       }
-      const settledCwd = projectScriptCwd({
-        project: { cwd: activeProjectCwd },
-        worktreePath: activeThreadWorktreePath,
-      });
-      if (
-        settledCwd === current.cwd &&
-        (activeThreadWorktreePath ?? null) === current.worktreePath
-      ) {
+      // Per-project terminals settle at the project root; once the launch cwd
+      // matches, the override has served its purpose.
+      if (activeProjectCwd === current.cwd && current.worktreePath === null) {
         return null;
       }
       return current;
     });
-  }, [activeProjectCwd, activeThreadId, activeThreadWorktreePath]);
+  }, [activeProjectCwd, activeProjectTerminalRef]);
 
   useEffect(() => {
     if (terminalUiState.terminalOpen) {
       return;
     }
     setTerminalUiLaunchContext((current) =>
-      current?.threadId === activeThreadId ? null : current,
+      current?.ownerId === activeProjectTerminalRef?.threadId ? null : current,
     );
-  }, [activeThreadId, terminalUiState.terminalOpen]);
+  }, [activeProjectTerminalRef, terminalUiState.terminalOpen]);
 
   useEffect(() => {
     if (!activeThreadKey) return;
@@ -6461,24 +6422,27 @@ function ChatViewContent(props: ChatViewProps) {
         </div>
         {/* end horizontal flex container */}
 
-        {mountedTerminalThreadRefs.map(({ key: mountedThreadKey, threadRef: mountedThreadRef }) => (
-          <PersistentThreadTerminalDrawer
-            key={mountedThreadKey}
-            threadRef={mountedThreadRef}
-            threadId={mountedThreadRef.threadId}
-            visible={mountedThreadKey === activeThreadKey && terminalUiState.terminalOpen}
-            launchContext={
-              mountedThreadKey === activeThreadKey ? (activeTerminalLaunchContext ?? null) : null
-            }
-            focusRequestId={mountedThreadKey === activeThreadKey ? terminalFocusRequestId : 0}
-            splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
-            splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
-            newShortcutLabel={newTerminalShortcutLabel ?? undefined}
-            closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
-            keybindings={keybindings}
-            onAddTerminalContext={addTerminalContextToDraft}
-          />
-        ))}
+        {mountedTerminalProjectRefs.map(
+          ({ key: mountedOwnerKey, projectRef: mountedProjectRef }) => {
+            const isActiveOwner = mountedOwnerKey === routeProjectTerminalKey;
+            return (
+              <PersistentThreadTerminalDrawer
+                key={mountedOwnerKey}
+                projectRef={mountedProjectRef}
+                panelTerminalIds={isActiveOwner ? activePanelTerminalIds : EMPTY_TERMINAL_ID_SET}
+                visible={isActiveOwner && terminalUiState.terminalOpen}
+                launchContext={isActiveOwner ? (activeTerminalLaunchContext ?? null) : null}
+                focusRequestId={isActiveOwner ? terminalFocusRequestId : 0}
+                splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
+                splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
+                newShortcutLabel={newTerminalShortcutLabel ?? undefined}
+                closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+                keybindings={keybindings}
+                onAddTerminalContext={addTerminalContextToDraft}
+              />
+            );
+          },
+        )}
       </div>
 
       {!shouldUseRightPanelSheet && rightPanelOpen && activeThreadRef ? (

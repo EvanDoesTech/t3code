@@ -69,7 +69,10 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { useProjects, useThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { primaryServerProvidersAtom, serverEnvironment } from "../../state/server";
+import { terminalEnvironment } from "../../state/terminal";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { projectTerminalRef } from "../../lib/projectTerminalRef";
+import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -310,6 +313,7 @@ function ProjectDetail({ group }: { group: SidebarProjectSnapshot }) {
   const threads = useThreadShells();
   const updateProject = useAtomCommand(projectEnvironment.update, { reportFailure: false });
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+  const closeProjectTerminals = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
     reportFailure: false,
   });
@@ -731,6 +735,14 @@ function ProjectDetail({ group }: { group: SidebarProjectSnapshot }) {
           draftStore.clearDraftThread(projectDraftThread.draftId);
         }
         draftStore.clearProjectDraftThreadId(projectRef);
+        // Terminals belong to the project, so tear them down here (best-effort)
+        // rather than on individual thread deletes.
+        const terminalOwnerRef = projectTerminalRef(projectRef);
+        void closeProjectTerminals({
+          environmentId: member.environmentId,
+          input: { threadId: terminalOwnerRef.threadId, deleteHistory: true },
+        });
+        useTerminalUiStateStore.getState().removeTerminalUiState(terminalOwnerRef);
       }
 
       // The project's settings page just deleted itself; there is no projects
@@ -740,6 +752,7 @@ function ProjectDetail({ group }: { group: SidebarProjectSnapshot }) {
       }
     },
     [
+      closeProjectTerminals,
       deleteProject,
       group.displayName,
       group.memberProjects.length,

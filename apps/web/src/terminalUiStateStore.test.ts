@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   migratePersistedTerminalUiStateStoreState,
+  selectOpenTerminalOwnerEntries,
   selectThreadTerminalUiState,
   useTerminalUiStateStore,
 } from "./terminalUiStateStore";
@@ -173,10 +174,30 @@ describe("terminalUiStateStore actions", () => {
     ).toEqual(["env-b-terminal"]);
   });
 
-  it("drops persisted entries whose thread keys are not valid scoped keys", () => {
+  it("resets pre-v5 per-thread terminal state (terminals became per-project)", () => {
     const migrated = migratePersistedTerminalUiStateStoreState(
       {
         terminalStateByThreadKey: {
+          [scopedThreadKey(THREAD_REF)]: {
+            terminalOpen: true,
+            terminalHeight: 320,
+            terminalIds: ["term-1"],
+            activeTerminalId: "term-1",
+            terminalGroups: [{ id: "group-term-1", terminalIds: ["term-1"] }],
+            activeTerminalGroupId: "group-term-1",
+          },
+        },
+      },
+      4,
+    );
+
+    expect(migrated).toEqual({ terminalUiStateByThreadKey: {} });
+  });
+
+  it("drops persisted entries whose keys are not valid scoped keys", () => {
+    const migrated = migratePersistedTerminalUiStateStoreState(
+      {
+        terminalUiStateByThreadKey: {
           [scopedThreadKey(THREAD_REF)]: {
             terminalOpen: true,
             terminalHeight: 320,
@@ -195,7 +216,7 @@ describe("terminalUiStateStore actions", () => {
           },
         },
       },
-      2,
+      5,
     );
 
     expect(migrated).toEqual({
@@ -292,5 +313,49 @@ describe("terminalUiStateStore actions", () => {
     store.clearTerminalUiState(THREAD_REF);
 
     expect(useTerminalUiStateStore.getState()).toBe(before);
+  });
+});
+
+describe("selectOpenTerminalOwnerEntries", () => {
+  beforeEach(() => {
+    useTerminalUiStateStore.persist.clearStorage();
+    useTerminalUiStateStore.setState({
+      terminalUiStateByThreadKey: {},
+      suppressedTerminalIdsByThreadKey: {},
+    });
+  });
+
+  it("returns nothing when no owner has an open terminal", () => {
+    const store = useTerminalUiStateStore.getState();
+    store.newTerminal(THREAD_REF, "term-1");
+    store.setTerminalOpen(THREAD_REF, false);
+
+    expect(
+      selectOpenTerminalOwnerEntries(useTerminalUiStateStore.getState().terminalUiStateByThreadKey),
+    ).toEqual([]);
+  });
+
+  it("lists each owner with an open terminal, sorted by owner key", () => {
+    const store = useTerminalUiStateStore.getState();
+    store.setTerminalOpen(OTHER_THREAD_REF, true);
+    store.setTerminalOpen(THREAD_REF, true);
+    store.splitTerminal(THREAD_REF, "term-2");
+
+    const entries = selectOpenTerminalOwnerEntries(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+    );
+
+    expect(entries).toEqual([
+      {
+        ownerKey: scopedThreadKey(THREAD_REF),
+        activeTerminalId: "term-2",
+        terminalIds: [DEFAULT_THREAD_TERMINAL_ID, "term-2"],
+      },
+      {
+        ownerKey: scopedThreadKey(OTHER_THREAD_REF),
+        activeTerminalId: DEFAULT_THREAD_TERMINAL_ID,
+        terminalIds: [DEFAULT_THREAD_TERMINAL_ID],
+      },
+    ]);
   });
 });

@@ -24,11 +24,16 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  parseScopedProjectKey,
   scopeProjectRef,
+  scopedProjectKey,
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import { getTerminalLabel, nextTerminalId } from "@t3tools/shared/terminalLabels";
+import { projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
+import { useShallow } from "zustand/react/shallow";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -83,7 +88,14 @@ import {
 import { useShortcutModifierState } from "../shortcutModifierState";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import {
+  selectOpenTerminalOwnerEntries,
+  selectThreadTerminalUiState,
+  useTerminalUiStateStore,
+} from "../terminalUiStateStore";
+import { projectTerminalRef } from "../lib/projectTerminalRef";
+import { useRightPanelStore } from "../rightPanelStore";
+import { terminalEnvironment } from "../state/terminal";
 import { isMacPlatform } from "~/lib/utils";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { readLocalApi } from "../localApi";
@@ -2181,6 +2193,145 @@ export default function Sidebar() {
     [clearSelection, isMobile, router, setOpenMobile],
   );
 
+  // Terminals are per-project. The sidebar lists every open terminal (grouped
+  // by its owning project) and can open one — or a fresh one — in the right
+  // panel of a thread in that project.
+  const openTerminalCmd = useAtomCommand(terminalEnvironment.open, "terminal open");
+  const storeNewTerminal = useTerminalUiStateStore((state) => state.newTerminal);
+  const openTerminalEntries = useTerminalUiStateStore(
+    useShallow((state) => selectOpenTerminalOwnerEntries(state.terminalUiStateByThreadKey)),
+  );
+  const openTerminalRows = useMemo(() => {
+    const rows: Array<{
+      ownerKey: string;
+      projectRef: ScopedProjectRef;
+      terminalId: string;
+      isActive: boolean;
+      label: string;
+      projectTitle: string | null;
+      projectCwd: string;
+      projectFaviconPath: string | null | undefined;
+    }> = [];
+    for (const entry of openTerminalEntries) {
+      const projectRef = parseScopedProjectKey(entry.ownerKey);
+      if (!projectRef) continue;
+      // Rebuild the key from the branded ids so it matches the typed project maps.
+      const projectKey = `${projectRef.environmentId}:${projectRef.projectId}` as const;
+      const projectCwd = projectCwdByKey.get(projectKey);
+      // Skip terminals whose project no longer exists or is filtered out.
+      if (projectCwd === undefined) continue;
+      if (scopedProjectKeys !== null && !scopedProjectKeys.has(projectKey)) continue;
+      for (const terminalId of entry.terminalIds) {
+        rows.push({
+          ownerKey: entry.ownerKey,
+          projectRef,
+          terminalId,
+          isActive: terminalId === entry.activeTerminalId,
+          label: getTerminalLabel(terminalId),
+          projectTitle: projectDisplayNameByKey.get(projectKey) ?? null,
+          projectCwd,
+          projectFaviconPath: projectFaviconPathByKey.get(projectKey),
+        });
+      }
+    }
+    return rows;
+  }, [
+    openTerminalEntries,
+    projectCwdByKey,
+    projectDisplayNameByKey,
+    projectFaviconPathByKey,
+    scopedProjectKeys,
+  ]);
+  const resolveProjectThreadRef = useCallback(
+    (projectRef: ScopedProjectRef): ScopedThreadRef | null => {
+      // Prefer the current route thread when it already lives in the project.
+      if (
+        routeThreadRef &&
+        routeThreadRef.environmentId === projectRef.environmentId &&
+        threads.some(
+          (thread) =>
+            thread.environmentId === projectRef.environmentId &&
+            thread.projectId === projectRef.projectId &&
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
+        )
+      ) {
+        return routeThreadRef;
+      }
+      // Otherwise the project's most recently updated thread hosts the panel.
+      let best: EnvironmentThreadShell | null = null;
+      for (const thread of threads) {
+        if (
+          thread.environmentId !== projectRef.environmentId ||
+          thread.projectId !== projectRef.projectId
+        ) {
+          continue;
+        }
+        if (best === null || thread.updatedAt > best.updatedAt) {
+          best = thread;
+        }
+      }
+      return best ? scopeThreadRef(best.environmentId, best.id) : null;
+    },
+    [routeThreadKey, routeThreadRef, threads],
+  );
+  const openProjectTerminalInPanel = useCallback(
+    (projectRef: ScopedProjectRef, terminalId: string) => {
+      const targetThreadRef = resolveProjectThreadRef(projectRef);
+      if (!targetThreadRef) {
+        toastManager.add({
+          type: "warning",
+          title: "Open a thread in this project to view its terminal",
+        });
+        return;
+      }
+      useRightPanelStore.getState().openTerminal(targetThreadRef, terminalId);
+      useRightPanelStore.getState().show(targetThreadRef);
+      navigateToThread(targetThreadRef);
+    },
+    [navigateToThread, resolveProjectThreadRef],
+  );
+  const newTerminalTargetProjectRef = useMemo<ScopedProjectRef | null>(() => {
+    if (routeThreadRef && routeThreadKey) {
+      const routeThread = threads.find(
+        (thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
+      );
+      if (routeThread) return scopeProjectRef(routeThread.environmentId, routeThread.projectId);
+    }
+    return (
+      scopedProjectGroup?.memberProjectRefs[0] ?? projectGroups[0]?.memberProjectRefs[0] ?? null
+    );
+  }, [projectGroups, routeThreadKey, routeThreadRef, scopedProjectGroup, threads]);
+  const handleNewTerminalClick = useCallback(() => {
+    const projectRef = newTerminalTargetProjectRef;
+    if (!projectRef) return;
+    const ownerKey = scopedProjectKey(projectRef);
+    const workspaceRoot = projectCwdByKey.get(ownerKey);
+    if (!workspaceRoot) return;
+    const ownerRef = projectTerminalRef(projectRef);
+    const existingTerminalIds =
+      openTerminalEntries.find((entry) => entry.ownerKey === ownerKey)?.terminalIds ?? [];
+    const terminalId = nextTerminalId(existingTerminalIds);
+    storeNewTerminal(ownerRef, terminalId);
+    void openTerminalCmd({
+      environmentId: projectRef.environmentId,
+      input: {
+        threadId: ownerRef.threadId,
+        terminalId,
+        cwd: workspaceRoot,
+        env: projectScriptRuntimeEnv({ project: { cwd: workspaceRoot }, worktreePath: null }),
+      },
+    });
+    openProjectTerminalInPanel(projectRef, terminalId);
+  }, [
+    newTerminalTargetProjectRef,
+    openProjectTerminalInPanel,
+    openTerminalCmd,
+    openTerminalEntries,
+    projectCwdByKey,
+    storeNewTerminal,
+  ]);
+
   const clearThreadSearch = useCallback(() => {
     setThreadSearchQuery("");
     setActiveSearchResultIndex(0);
@@ -3352,6 +3503,62 @@ export default function Sidebar() {
           </SidebarGroup>
         }
       >
+        {!isSearchingThreads && projects.length > 0 ? (
+          <SidebarGroup className="ps-[calc(var(--sidebar-content-inset)+1px)] pe-[var(--sidebar-content-inset)] pb-0 pt-0">
+            <div className="mb-1 mt-2 flex items-center gap-2 px-2.5">
+              <TerminalIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground" />
+              <span className="text-xs font-medium text-sidebar-muted-foreground">Terminals</span>
+              <span className="h-px flex-1 bg-sidebar-border/60" />
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label="New terminal"
+                      onClick={handleNewTerminalClick}
+                      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-control-surface hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  }
+                >
+                  <PlusIcon className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipPopup side="right">New terminal</TooltipPopup>
+              </Tooltip>
+            </div>
+            {openTerminalRows.length > 0 ? (
+              <ul role="list" className="mb-1 flex flex-col gap-px">
+                {openTerminalRows.map((row) => (
+                  <li key={`${row.ownerKey}:${row.terminalId}`} className="list-none">
+                    <button
+                      type="button"
+                      data-testid="sidebar-terminal-row"
+                      onClick={() => openProjectTerminalInPanel(row.projectRef, row.terminalId)}
+                      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-left text-sm text-sidebar-foreground hover:bg-sidebar-row-hover"
+                    >
+                      <TerminalIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                      {row.projectTitle ? (
+                        <span className="flex min-w-0 max-w-[45%] shrink items-center gap-1.5 text-xs text-sidebar-muted-foreground">
+                          <ProjectFavicon
+                            environmentId={row.projectRef.environmentId}
+                            cwd={row.projectCwd}
+                            faviconPath={row.projectFaviconPath}
+                            className="size-3.5 shrink-0"
+                          />
+                          <span className="min-w-0 truncate">{row.projectTitle}</span>
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mb-1 px-2.5 py-1 text-xs text-sidebar-muted-foreground/60">
+                No open terminals
+              </p>
+            )}
+          </SidebarGroup>
+        ) : null}
         <SidebarGroup className="ps-[calc(var(--sidebar-content-inset)+1px)] pe-[var(--sidebar-content-inset)] pb-1 pt-0">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
