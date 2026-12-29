@@ -58,6 +58,9 @@ export type T3McpToolSummaryAction =
   | "theme-read"
   | "theme-set"
   | "widget-set"
+  | "bot-read"
+  | "bot-memory-edit"
+  | "bot-send"
   | "widget-list"
   | "widget-delete"
   | "mcp-server-list"
@@ -454,6 +457,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
   t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
+  bot_list: tool(["List", "Listing", "Listed", "bots"], "bot-read"),
+  bot_memory_read: tool(["Read", "Reading", "Read", "bot memory"], "bot-read"),
+  bot_memory_edit: tool(["Edit", "Editing", "Edited", "bot memory"], "bot-memory-edit"),
+  bot_send: tool(["Message", "Messaging", "Messaged", "a bot"], "bot-send"),
   t3_widget_delete: tool(
     ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
     "widget-delete",

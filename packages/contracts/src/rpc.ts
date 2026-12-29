@@ -498,6 +498,18 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  BotCreateInput,
+  BotDeleteResult,
+  BotError,
+  BotHistoryResult,
+  BotIdInput,
+  BotListInput,
+  BotListResult,
+  BotResult,
+  BotSetMemoryInput,
+  BotUpdateInput,
+} from "./bot.ts";
+import {
   HomeWidgetApplyEditsInput,
   HomeWidgetApplyEditsResult,
   HomeWidgetDeleteInput,
@@ -726,6 +738,13 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  botsSubscribe: "bots.subscribe",
+  botsCreate: "bots.create",
+  botsUpdate: "bots.update",
+  botsSetMemory: "bots.setMemory",
+  botsDelete: "bots.delete",
+  botsHistory: "bots.history",
+  botsCompact: "bots.compact",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2744,6 +2763,51 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const botRpcError = Schema.Union([BotError, EnvironmentAuthorizationError]);
+
+const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
+  payload: BotListInput,
+  success: BotListResult,
+  error: botRpcError,
+  stream: true,
+});
+
+const WsBotsCreateRpc = Rpc.make(WS_METHODS.botsCreate, {
+  payload: BotCreateInput,
+  success: BotResult,
+  error: botRpcError,
+});
+
+const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
+  payload: BotUpdateInput,
+  success: BotResult,
+  error: botRpcError,
+});
+
+const WsBotsSetMemoryRpc = Rpc.make(WS_METHODS.botsSetMemory, {
+  payload: BotSetMemoryInput,
+  success: BotResult,
+  error: botRpcError,
+});
+
+const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
+  payload: BotIdInput,
+  success: BotDeleteResult,
+  error: botRpcError,
+});
+
+const WsBotsHistoryRpc = Rpc.make(WS_METHODS.botsHistory, {
+  payload: BotIdInput,
+  success: BotHistoryResult,
+  error: botRpcError,
+});
+
+const WsBotsCompactRpc = Rpc.make(WS_METHODS.botsCompact, {
+  payload: BotIdInput,
+  success: BotResult,
+  error: botRpcError,
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2910,6 +2974,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsBotsSubscribeRpc,
+  WsBotsCreateRpc,
+  WsBotsUpdateRpc,
+  WsBotsSetMemoryRpc,
+  WsBotsDeleteRpc,
+  WsBotsHistoryRpc,
+  WsBotsCompactRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

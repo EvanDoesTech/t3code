@@ -1,0 +1,223 @@
+import { botCrewThreads } from "@t3tools/client-runtime/state/bots";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { Bot } from "@t3tools/contracts/bot";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
+import { T, useGT } from "gt-react";
+import { ChevronRightIcon, PlusIcon, Settings2Icon } from "lucide-react";
+import { useState } from "react";
+
+import { BotAvatar } from "~/bots/BotAvatar";
+import { openBotDialog } from "~/bots/BotDialog";
+import { useBots } from "~/bots/useBots";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { cn } from "~/lib/utils";
+import { useQuietThreadShells } from "~/state/entities";
+import { textDirection } from "~/textDirection";
+import { buildThreadRouteParams, isThreadRoutePathname } from "~/threadRoutes";
+import {
+  SidebarGroup,
+  SidebarMenu,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+  useSidebarMobile,
+} from "../ui/sidebar";
+import { RelativeTimeLabel } from "./SidebarThreadRow";
+
+const SECTION_COLLAPSED_KEY = "t3code:sidebar-bots-collapsed";
+/** Crew threads a bot shows before "Show more". */
+const VISIBLE_CREW = 3;
+
+const isWorking = (thread: EnvironmentThreadShell | undefined) =>
+  thread?.source.activityRunStatus != null;
+const needsAttention = (thread: EnvironmentThreadShell | undefined) =>
+  thread !== undefined && (thread.hasPendingApprovals || thread.hasPendingUserInput);
+const activityAt = (thread: EnvironmentThreadShell | undefined, bot: Bot) =>
+  thread?.latestUserMessageAt ?? thread?.updatedAt ?? bot.updatedAt;
+
+function StatusDot(props: { readonly thread: EnvironmentThreadShell | undefined }) {
+  const gt = useGT();
+  if (needsAttention(props.thread)) {
+    return (
+      <span
+        role="img"
+        aria-label={gt`Needs your input`}
+        className="size-1.5 shrink-0 rounded-full bg-warning"
+      />
+    );
+  }
+  if (isWorking(props.thread)) {
+    return (
+      <span
+        role="img"
+        aria-label={gt`Working`}
+        className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
+      />
+    );
+  }
+  return null;
+}
+
+/** The Bots section above the thread list: each bot's main thread with its crew under it. */
+export function SidebarBots() {
+  const gt = useGT();
+  const { environmentId, bots } = useBots();
+  const threads = useQuietThreadShells();
+  const [collapsed, setCollapsed] = useLocalStorage(SECTION_COLLAPSED_KEY, false, Schema.Boolean);
+  if (environmentId === null) return null;
+
+  return (
+    <SidebarGroup>
+      <div className="flex h-7 items-center gap-1 pr-1 pl-2">
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed((value) => !value)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn("size-3.5 shrink-0 transition-transform", !collapsed && "rotate-90")}
+          />
+          <span className="truncate">
+            <T>Bots</T>
+          </span>
+          {bots.length > 0 ? (
+            <span className="text-sidebar-muted-foreground/70 tabular-nums">{bots.length}</span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          aria-label={gt`New bot`}
+          onClick={() => openBotDialog({ kind: "create", environmentId })}
+          className="flex size-6 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <PlusIcon aria-hidden className="size-3.5" />
+        </button>
+      </div>
+      {collapsed ? null : bots.length === 0 ? (
+        <button
+          type="button"
+          onClick={() => openBotDialog({ kind: "create", environmentId })}
+          className="mx-2 mb-1 cursor-pointer rounded-md border border-dashed border-sidebar-border px-2 py-1.5 text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+        >
+          <T>Create a bot to keep one long-running thread with its own memory.</T>
+        </button>
+      ) : (
+        <SidebarMenu>
+          {bots.map((bot) => (
+            <BotRow key={bot.id} bot={bot} environmentId={environmentId} threads={threads} />
+          ))}
+        </SidebarMenu>
+      )}
+    </SidebarGroup>
+  );
+}
+
+function BotRow(props: {
+  readonly bot: Bot;
+  readonly environmentId: EnvironmentId;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+}) {
+  const { bot, environmentId, threads } = props;
+  const gt = useGT();
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const [showAllCrew, setShowAllCrew] = useState(false);
+  const main = threads.find(
+    (thread) => thread.environmentId === environmentId && thread.id === bot.mainThreadId,
+  );
+  const crew = botCrewThreads(bot, environmentId, threads);
+  const shownCrew = showAllCrew ? crew : crew.slice(0, VISIBLE_CREW);
+  const open = (threadId: ThreadId) => {
+    if (isMobile) setOpenMobile(false);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams({ environmentId, threadId }),
+    });
+  };
+  const mainActive = isThreadRoutePathname(pathname, {
+    environmentId,
+    threadId: bot.mainThreadId,
+  });
+
+  return (
+    <SidebarMenuItem>
+      <div
+        className={cn(
+          "group/bot flex h-8 items-center gap-2 rounded-lg px-2 text-sm hover:bg-sidebar-row-hover",
+          mainActive && "bg-sidebar-row-selected",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => open(bot.mainThreadId)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-hidden"
+        >
+          <BotAvatar bot={bot} />
+          <span
+            className="min-w-0 flex-1 truncate font-medium text-sidebar-foreground"
+            dir={textDirection(bot.name)}
+          >
+            {bot.name}
+          </span>
+          <StatusDot thread={main} />
+          <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums group-hover/bot:hidden">
+            <RelativeTimeLabel timestamp={activityAt(main, bot)} />
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-label={gt`Bot settings for ${bot.name}`}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            void navigate({ to: "/bots", search: { bot: bot.id } });
+          }}
+          className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground group-hover/bot:flex hover:text-sidebar-foreground focus-visible:flex"
+        >
+          <Settings2Icon aria-hidden className="size-3.5" />
+        </button>
+      </div>
+      {crew.length > 0 ? (
+        <SidebarMenuSub className="mr-0 ml-4.5">
+          {shownCrew.map((thread) => (
+            <SidebarMenuSubItem key={thread.id}>
+              <SidebarMenuSubButton
+                size="sm"
+                isActive={isThreadRoutePathname(pathname, { environmentId, threadId: thread.id })}
+                render={<button type="button" onClick={() => open(thread.id)} />}
+                className="w-full"
+              >
+                <span
+                  className="min-w-0 flex-1 truncate text-left"
+                  dir={textDirection(thread.title)}
+                >
+                  {thread.title}
+                </span>
+                <StatusDot thread={thread} />
+                <span className="shrink-0 text-sidebar-muted-foreground tabular-nums">
+                  <RelativeTimeLabel timestamp={thread.latestUserMessageAt ?? thread.updatedAt} />
+                </span>
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          ))}
+          {crew.length > VISIBLE_CREW ? (
+            <SidebarMenuSubItem>
+              <button
+                type="button"
+                onClick={() => setShowAllCrew((value) => !value)}
+                className="h-6 cursor-pointer px-2 text-xs text-sidebar-muted-foreground hover:text-sidebar-foreground"
+              >
+                {showAllCrew ? gt`Show less` : gt`Show ${crew.length - VISIBLE_CREW} more`}
+              </button>
+            </SidebarMenuSubItem>
+          ) : null}
+        </SidebarMenuSub>
+      ) : null}
+    </SidebarMenuItem>
+  );
+}

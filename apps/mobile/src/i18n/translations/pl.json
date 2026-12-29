@@ -8341,6 +8341,14 @@
       }
     ]
   ],
+  "069c50572285417b": [["count", "plural", { "few": ["Odczytano boty ", ["count"], " razy"], "many": ["Odczytano boty ", ["count"], " razy"], "one": ["Odczytano boty ", ["count"], " raz"], "other": ["Odczytano boty ", ["count"], " razy"] }]],
+  "40e3d9bb0e0716ed": [["count", "plural", { "few": ["Próbowano odczytać boty ", ["count"], " razy"], "many": ["Próbowano odczytać boty ", ["count"], " razy"], "one": ["Próbowano odczytać boty ", ["count"], " raz"], "other": ["Próbowano odczytać boty ", ["count"], " razy"] }]],
+  "ab49672b2d7448d0": [["count", "plural", { "few": ["Edytowano pamięć botów ", ["count"], " razy"], "many": ["Edytowano pamięć botów ", ["count"], " razy"], "one": ["Edytowano pamięć bota ", ["count"], " raz"], "other": ["Edytowano pamięć botów ", ["count"], " razy"] }]],
+  "c5bb902f218bb989": [["count", "plural", { "few": ["Próbowano edytować pamięć botów ", ["count"], " razy"], "many": ["Próbowano edytować pamięć botów ", ["count"], " razy"], "one": ["Próbowano edytować pamięć bota ", ["count"], " raz"], "other": ["Próbowano edytować pamięć botów ", ["count"], " razy"] }]],
+  "fd274ad88257b961": [["count", "plural", { "few": ["Wysłano wiadomości do botów ", ["count"], " razy"], "many": ["Wysłano wiadomości do botów ", ["count"], " razy"], "one": ["Wysłano wiadomość do bota ", ["count"], " raz"], "other": ["Wysłano wiadomości do botów ", ["count"], " razy"] }]],
+  "b54db6127ef7bd63": [
+    ["count", "plural", { "few": ["Próbowano wysłać wiadomości do botów ", ["count"], " razy"], "many": ["Próbowano wysłać wiadomości do botów ", ["count"], " razy"], "one": ["Próbowano wysłać wiadomość do bota ", ["count"], " raz"], "other": ["Próbowano wysłać wiadomości do botów ", ["count"], " razy"] }]
+  ],
   "b987a78de71290c0": [
     [
       "count",

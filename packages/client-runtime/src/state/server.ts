@@ -1795,6 +1795,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
     }),
+    botsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bots:live",
+      tag: WS_METHODS.botsSubscribe,
+    }),
+    botHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:bots:history",
+      tag: WS_METHODS.botsHistory,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2191,6 +2199,26 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.homeWidgetsApplyEdits,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+    }),
+    createBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:create",
+      tag: WS_METHODS.botsCreate,
+    }),
+    updateBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:update",
+      tag: WS_METHODS.botsUpdate,
+    }),
+    setBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:set-memory",
+      tag: WS_METHODS.botsSetMemory,
+    }),
+    deleteBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:delete",
+      tag: WS_METHODS.botsDelete,
+    }),
+    compactBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:compact",
+      tag: WS_METHODS.botsCompact,
     }),
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",

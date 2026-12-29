@@ -151,10 +151,12 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
   readEnvironmentProviders,
+  readPrimaryEnvironmentId,
   useEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { openBotDialog } from "../bots/BotDialog";
 import {
   readVisibleThreadShells,
   useAnyEnvironmentHiding,
@@ -2138,6 +2140,29 @@ function OpenCommandPaletteDialog(props: {
     icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/todo" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:bots",
+    searchTerms: ["bots", "bot", "agents", "memory", "crew", "orchestrator"],
+    title: gt`Open bots`,
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/bots", search: {} });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:new-bot",
+    searchTerms: ["new bot", "create bot", "add bot", "agent"],
+    title: gt`New bot`,
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      const environmentId = readPrimaryEnvironmentId();
+      if (environmentId !== null) openBotDialog({ kind: "create", environmentId });
     },
   });
 

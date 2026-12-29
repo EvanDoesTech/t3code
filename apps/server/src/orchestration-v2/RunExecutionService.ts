@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as Bots from "../bots.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -846,6 +847,21 @@ export const layer: Layer.Layer<
       Effect.orElseSucceed(() => true),
     );
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    // Optional so runtimes built without bots, such as tests, need not provide them.
+    const bots = yield* Effect.serviceOption(Bots.BotService);
+    const botContextFor = (thread: OrchestrationV2AppThread) =>
+      Option.isNone(bots)
+        ? Effect.succeed([] as ReadonlyArray<Bots.BotTurnContext>)
+        : bots.value.ownerOf(thread).pipe(
+            Effect.map((owner) =>
+              owner === undefined ? [] : [Bots.botTurnContext(owner.bot, owner.role)],
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to read bot memory.", { cause }).pipe(
+                Effect.as([] as ReadonlyArray<Bots.BotTurnContext>),
+              ),
+            ),
+          );
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
@@ -2769,10 +2785,10 @@ export const layer: Layer.Layer<
           (providerEventFiber) =>
             Effect.gen(function* () {
               yield* touchMcpCredential;
-              const appContext = yield* McpAppModelContext.forProvider(
-                mcpAppModelContext,
-                input.run.threadId,
-              );
+              const appContext = [
+                ...(yield* botContextFor(input.appThread)),
+                ...(yield* McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)),
+              ];
               // Ingestion can settle the run during the context read. A failed
               // ownership read fails the start below.
               const shouldStart =

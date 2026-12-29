@@ -1620,6 +1620,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "bot-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read bots ${{ count }} time`,
+                other: part`Read bots ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read bots ${{ count }} time`,
+                other: part`Tried to read bots ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "bot-memory-edit": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Edited bot memory ${{ count }} time`,
+                other: part`Edited bot memory ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to edit bot memory ${{ count }} time`,
+                other: part`Tried to edit bot memory ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "bot-send": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Messaged a bot ${{ count }} time`,
+                other: part`Messaged bots ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to message a bot ${{ count }} time`,
+                other: part`Tried to message bots ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "widget-list": {
       const count = selected.length;
       label = done

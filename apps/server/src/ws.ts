@@ -180,6 +180,8 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as Bots from "./bots.ts";
+import * as BotActions from "./botActions.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -3458,6 +3460,12 @@ const layerWsRpc = (
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const bots = yield* Bots.BotService;
+        const botContext = yield* Effect.context<
+          | Bots.BotService
+          | ThreadManagementService.ThreadManagementService
+          | SecureRandom.SecureRandom
+        >();
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -4056,6 +4064,33 @@ const layerWsRpc = (
           [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.applyEdits(input)),
+            ),
+          [WS_METHODS.botsSubscribe]: (_input) => bots.subscribeList(),
+          [WS_METHODS.botsCreate]: (input) =>
+            BotActions.createBot(input).pipe(
+              Effect.map((bot) => ({ bot })),
+              Effect.provide(botContext),
+            ),
+          [WS_METHODS.botsUpdate]: (input) =>
+            BotActions.updateBot(input).pipe(
+              Effect.map((bot) => ({ bot })),
+              Effect.provide(botContext),
+            ),
+          [WS_METHODS.botsSetMemory]: (input) =>
+            bots
+              .editMemory({
+                id: input.id,
+                file: input.file,
+                operation: { op: "set", text: input.text },
+                editor: { kind: "user" },
+              })
+              .pipe(Effect.map((bot) => ({ bot }))),
+          [WS_METHODS.botsDelete]: (input) => bots.delete(input.id),
+          [WS_METHODS.botsHistory]: (input) => bots.history(input.id),
+          [WS_METHODS.botsCompact]: (input) =>
+            BotActions.compactBotNow(input.id).pipe(
+              Effect.map((bot) => ({ bot })),
+              Effect.provide(botContext),
             ),
           [WS_METHODS.homeWidgetsDelete]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(

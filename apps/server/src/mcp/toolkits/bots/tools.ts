@@ -1,0 +1,102 @@
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotId, BotMemoryFile } from "@t3tools/contracts/bot";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import * as Schema from "effect/Schema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Bots from "../../../bots.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    Bots.BotService,
+    SecureRandom.SecureRandom,
+  ],
+};
+
+const OptionalBotId = Schema.optionalKey(
+  BotId.annotate({ description: "Omit for your own bot, when this thread is a bot or its crew." }),
+);
+
+const BotSummary = Schema.Struct({
+  id: BotId,
+  name: Schema.String,
+  projectId: ProjectId,
+  mainThreadId: ThreadId,
+  /** True for the bot this thread belongs to. */
+  you: Schema.Boolean,
+});
+
+const BotListTool = Tool.make("bot_list", {
+  ...shared,
+  description:
+    "List the bots on this machine: each is a long-lived orchestrator thread with its own memory. `you` marks the bot this thread is, or is crew of.",
+  success: Schema.Struct({ bots: Schema.Array(BotSummary) }),
+})
+  .annotate(Tool.Title, "List bots")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const BotMemoryReadTool = Tool.make("bot_memory_read", {
+  ...shared,
+  description:
+    "Read a bot's memory (what the bot keeps for itself) and crew memory (what every thread it spawns follows).",
+  parameters: Schema.Struct({ botId: OptionalBotId }),
+  success: Schema.Struct({
+    id: BotId,
+    name: Schema.String,
+    memory: Schema.String,
+    crewMemory: Schema.String,
+  }),
+})
+  .annotate(Tool.Title, "Read bot memory")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const BotMemoryEditTool = Tool.make("bot_memory_edit", {
+  ...shared,
+  description:
+    "Change a bot's memory or crew memory, yours or another bot's. `append` adds lines at the end, `replace` swaps the exact text in `find` (it must occur once) for `text`, `set` replaces the whole file. Keep memory short: it rides along with every turn. Asked to change every bot's memory: `bot_list`, then one edit per bot.",
+  parameters: Schema.Struct({
+    botId: OptionalBotId,
+    file: BotMemoryFile.annotate({
+      description: "`memory` is the bot's own; `crew` is what its spawned threads follow.",
+    }),
+    op: Schema.Literals(["append", "replace", "set"]),
+    text: Schema.String,
+    find: Schema.optionalKey(Schema.String.annotate({ description: "With `replace` only." })),
+  }),
+  success: Schema.Struct({
+    id: BotId,
+    name: Schema.String,
+    file: BotMemoryFile,
+    length: Schema.Int,
+  }),
+})
+  .annotate(Tool.Title, "Edit bot memory")
+  .annotate(Tool.Destructive, false);
+
+const BotSendTool = Tool.make("bot_send", {
+  ...shared,
+  description:
+    "Send a message to another bot's main thread, for work or a memory change you want that bot to make itself. It arrives marked as from this thread.",
+  parameters: Schema.Struct({ botId: BotId, message: Schema.String }),
+  success: Schema.Struct({ id: BotId, mainThreadId: ThreadId, delivery: Schema.String }),
+})
+  .annotate(Tool.Title, "Message a bot")
+  .annotate(Tool.Destructive, false);
+
+export const BotToolkit = Toolkit.make(
+  BotListTool,
+  BotMemoryReadTool,
+  BotMemoryEditTool,
+  BotSendTool,
+);

@@ -274,6 +274,9 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarTodo } from "./sidebar/SidebarTodo";
+import { SidebarBots } from "./sidebar/SidebarBots";
+import { useBots } from "../bots/useBots";
+import { botMainThreadIds } from "@t3tools/client-runtime/state/bots";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
@@ -1238,10 +1241,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
-  const threads =
+  const environmentThreads =
     excludedEnvironmentIds.size === 0
       ? allThreads
       : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
+  // Bot main threads live in the Bots section above the list; search still finds them.
+  const { environmentId: botEnvironmentId, bots } = useBots();
+  const botMainThreads = botMainThreadIds(bots);
+  const threads =
+    botMainThreads.size === 0 || isSearchingThreads
+      ? environmentThreads
+      : environmentThreads.filter(
+          (thread) => thread.environmentId !== botEnvironmentId || !botMainThreads.has(thread.id),
+        );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3879,6 +3891,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {showThreadList ? <SidebarBots /> : null}
         <SidebarGroup className="flex-1" role="presentation">
           {showRecentSearches ? (
             <>

@@ -1,0 +1,52 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Bot, BotCreateInput } from "@t3tools/contracts/bot";
+import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { useMessages } from "gt-react";
+
+import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProjects } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { useEnvironmentQuery } from "../state/query";
+import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
+
+const NO_BOTS: ReadonlyArray<Bot> = [];
+
+/** Bots run on this machine only, so they always come from the primary environment. */
+export function useBots(): {
+  readonly environmentId: EnvironmentId | null;
+  readonly bots: ReadonlyArray<Bot>;
+} {
+  const environmentId = usePrimaryEnvironmentId();
+  const query = useEnvironmentQuery(
+    environmentId === null ? null : serverEnvironment.botsLive({ environmentId, input: {} }),
+    useMessages(),
+  );
+  return { environmentId, bots: query.data?.bots ?? NO_BOTS };
+}
+
+/** The model and modes a new thread in the project would start with, for a bot's main thread. */
+export function newBotThreadSettings(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+): Pick<BotCreateInput, "modelSelection" | "runtimeMode" | "interactionMode"> | null {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  const settings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
+  const project = readProjects().find(
+    (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
+  );
+  const projectSettings = resolveProjectSettings(settings, projectId, project).settings;
+  const modelSelection =
+    projectSettings.defaultModelSelection ??
+    resolveProjectDefaultProviderModelSelection(config?.providers ?? [], settings, projectId) ??
+    settings.fallbackModelSelection ??
+    null;
+  if (modelSelection === null) return null;
+  return {
+    modelSelection,
+    runtimeMode: projectSettings.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+    interactionMode: "default",
+  };
+}
