@@ -10,7 +10,7 @@ import type { GitHubAccountResponse } from "../src/githubAccount/githubAccountPr
  * `.git/config` makes it per project: every worktree, thread, agent and terminal in the
  * repository pushes as that account.
  */
-export const GITHUB_ACCOUNT_CONFIG_KEY = "credential.https://github.com.username";
+const GITHUB_ACCOUNT_CONFIG_KEY = "credential.https://github.com.username";
 
 const GITHUB_LOGIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i;
 const HTTPS_GITHUB_REMOTE_PATTERN = /^https:\/\/github\.com(?::443)?\//i;
@@ -56,12 +56,12 @@ export function isUsableCwd(value: unknown): value is string {
  * Only an HTTPS GitHub URL without an embedded user asks the credential helper for a login.
  * SSH remotes use keys and `https://user@github.com/...` fixes the user in the URL.
  */
-export function isHttpsGitHubRemote(url: string): boolean {
+function isHttpsGitHubRemote(url: string): boolean {
   return HTTPS_GITHUB_REMOTE_PATTERN.test(url.trim());
 }
 
 /** Parses `git credential-manager github list`: one login per line. */
-export function parseCredentialManagerAccounts(stdout: string): string[] {
+function parseCredentialManagerAccounts(stdout: string): string[] {
   const accounts = new Set<string>();
   for (const line of stdout.split(/\r?\n/)) {
     const login = line.trim();
