@@ -10,6 +10,7 @@ type CrewCandidate = Pick<
   | "lineage"
   | "archivedAt"
   | "deletedAt"
+  | "settledOverride"
   | "latestUserMessageAt"
   | "updatedAt"
 >;
@@ -18,8 +19,9 @@ const activityAt = (thread: Pick<CrewCandidate, "latestUserMessageAt" | "updated
   thread.latestUserMessageAt ?? thread.updatedAt;
 
 /**
- * The threads a bot's main thread spawned, at any depth, newest activity first. Threads it
- * launched as threads of their own carry no lineage and stay in the regular thread list.
+ * The threads a bot's main thread spawned, at any depth, newest activity first. Settled threads
+ * drop out. Threads it launched as threads of their own carry no lineage and stay in the
+ * regular thread list.
  */
 export function botCrewThreads<T extends CrewCandidate>(
   bot: Pick<Bot, "mainThreadId">,
@@ -33,6 +35,7 @@ export function botCrewThreads<T extends CrewCandidate>(
         thread.id !== bot.mainThreadId &&
         thread.archivedAt === null &&
         thread.deletedAt === null &&
+        thread.settledOverride !== "settled" &&
         thread.lineage.sideChat !== true &&
         thread.lineage.workflowStep !== true &&
         (thread.lineage.rootThreadId === bot.mainThreadId ||

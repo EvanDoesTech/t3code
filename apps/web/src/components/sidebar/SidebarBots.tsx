@@ -1,3 +1,4 @@
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { botCrewThreads } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -16,6 +17,7 @@ import { cn } from "~/lib/utils";
 import { useQuietThreadShells } from "~/state/entities";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams, isThreadRoutePathname } from "~/threadRoutes";
+import { useUiStateStore } from "~/uiStateStore";
 import {
   SidebarGroup,
   SidebarMenu,
@@ -25,40 +27,48 @@ import {
   SidebarMenuSubItem,
   useSidebarMobile,
 } from "../ui/sidebar";
-import { RelativeTimeLabel } from "./SidebarThreadRow";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import {
+  RelativeTimeLabel,
+  ThreadTopStatusLabel,
+  resolveSidebarThreadStatus,
+  resolveThreadStatusPresentation,
+} from "./SidebarThreadRow";
 
 const SECTION_COLLAPSED_KEY = "t3code:sidebar-bots-collapsed";
 /** Crew threads a bot shows before "Show more". */
 const VISIBLE_CREW = 3;
 
-const isWorking = (thread: EnvironmentThreadShell | undefined) =>
-  thread?.source.activityRunStatus != null;
-const needsAttention = (thread: EnvironmentThreadShell | undefined) =>
-  thread !== undefined && (thread.hasPendingApprovals || thread.hasPendingUserInput);
 const activityAt = (thread: EnvironmentThreadShell | undefined, bot: Bot) =>
   thread?.latestUserMessageAt ?? thread?.updatedAt ?? bot.updatedAt;
 
-function StatusDot(props: { readonly thread: EnvironmentThreadShell | undefined }) {
+/**
+ * A thread's status as the thread list shows it (Working with its timer, Approval, Failed,
+ * Done...), or its last activity time when it has none. Crew rows keep Done after the first
+ * visit: a finished subagent stays marked until it settles and leaves the list.
+ */
+function BotThreadStatus(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly crew: boolean;
+  readonly fallbackAt: string;
+}) {
+  const { thread, crew } = props;
   const gt = useGT();
-  if (needsAttention(props.thread)) {
-    return (
-      <span
-        role="img"
-        aria-label={gt`Needs your input`}
-        className="size-1.5 shrink-0 rounded-full bg-warning"
-      />
-    );
-  }
-  if (isWorking(props.thread)) {
-    return (
-      <span
-        role="img"
-        aria-label={gt`Working`}
-        className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
-      />
-    );
-  }
-  return null;
+  const localLastVisitedAt = useUiStateStore(
+    (state) =>
+      state.threadLastVisitedAtById[
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+      ],
+  );
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
+  const { status, topStatus } = resolveSidebarThreadStatus(thread, lastVisitedAt, null, gt);
+  const shown =
+    topStatus ??
+    (crew && status === "ready" && thread.latestRun?.status === "completed"
+      ? resolveThreadStatusPresentation(gt, { status, goal: false, woke: false, unread: true })
+      : null);
+  if (shown === null) return <RelativeTimeLabel timestamp={props.fallbackAt} />;
+  return <ThreadTopStatusLabel topStatus={shown} status={status} thread={thread} />;
 }
 
 /** The Bots section above the thread list: each bot's main thread with its crew under it. */
@@ -165,9 +175,12 @@ function BotRow(props: {
           >
             {bot.name}
           </span>
-          <StatusDot thread={main} />
-          <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums group-hover/bot:hidden">
-            <RelativeTimeLabel timestamp={activityAt(main, bot)} />
+          <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
+            {main === undefined ? (
+              <RelativeTimeLabel timestamp={bot.updatedAt} />
+            ) : (
+              <BotThreadStatus thread={main} crew={false} fallbackAt={activityAt(main, bot)} />
+            )}
           </span>
         </button>
         <button
@@ -185,7 +198,9 @@ function BotRow(props: {
       {crew.length > 0 ? (
         <SidebarMenuSub className="mr-0 ml-4.5">
           {shownCrew.map((thread) => (
-            <SidebarMenuSubItem key={thread.id}>
+            // The sub list's right padding would end crew rows short of the bot row; this
+            // lines their status and time up with the bot's.
+            <SidebarMenuSubItem key={thread.id} className="-mr-2.5">
               <SidebarMenuSubButton
                 size="sm"
                 isActive={isThreadRoutePathname(pathname, { environmentId, threadId: thread.id })}
@@ -198,9 +213,12 @@ function BotRow(props: {
                 >
                   {thread.title}
                 </span>
-                <StatusDot thread={thread} />
                 <span className="shrink-0 text-sidebar-muted-foreground tabular-nums">
-                  <RelativeTimeLabel timestamp={thread.latestUserMessageAt ?? thread.updatedAt} />
+                  <BotThreadStatus
+                    thread={thread}
+                    crew
+                    fallbackAt={thread.latestUserMessageAt ?? thread.updatedAt}
+                  />
                 </span>
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>

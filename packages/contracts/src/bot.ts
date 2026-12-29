@@ -14,7 +14,7 @@ export const BotName = TrimmedNonEmptyString.check(Schema.isMaxLength(60));
 export type BotName = typeof BotName.Type;
 
 /** A 96px image is about 10 KB as a data URL; the cap leaves room without bloating the list. */
-export const BOT_ICON_MAX_DATA_URL_LENGTH = 150_000;
+const BOT_ICON_MAX_DATA_URL_LENGTH = 150_000;
 
 export const BotIcon = Schema.Union([
   Schema.Struct({

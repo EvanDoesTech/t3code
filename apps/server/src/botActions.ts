@@ -19,7 +19,7 @@ import * as ThreadManagementService from "./orchestration-v2/ThreadManagementSer
 // BotService for turn context, and BotService depending on thread management would form a cycle.
 
 /** Past this many tokens of context, a bot's main thread compacts after its turn. */
-export const BOT_AUTO_COMPACT_MIN_TOKENS = 120_000;
+const BOT_AUTO_COMPACT_MIN_TOKENS = 120_000;
 
 const COMPACTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
@@ -62,7 +62,7 @@ export const createBot = Effect.fn("botActions.createBot")(function* (input: Bot
 });
 
 /** Renames the main thread along with the bot, so the two never disagree. */
-export const renameMainThread = Effect.fn("botActions.renameMainThread")(function* (bot: Bot) {
+const renameMainThread = Effect.fn("botActions.renameMainThread")(function* (bot: Bot) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   yield* threads
     .dispatch({
@@ -92,7 +92,7 @@ export const compactBotNow = Effect.fn("botActions.compactBotNow")(function* (id
 });
 
 /** Queues `/compact` on the bot's main thread. */
-export const compactBot = Effect.fn("botActions.compactBot")(function* (
+const compactBot = Effect.fn("botActions.compactBot")(function* (
   bot: Bot,
   source: { readonly createdBy: "user" | "agent"; readonly key: string },
 ) {

@@ -19,6 +19,7 @@ const thread = (
   },
   archivedAt: null,
   deletedAt: null,
+  settledOverride: null,
   latestUserMessageAt: null,
   updatedAt: "2026-12-01T00:00:00.000Z",
   ...overrides,
@@ -43,7 +44,7 @@ describe("botCrewThreads", () => {
     expect(crew.map((entry) => entry.id)).toEqual(["newer", "older", "grandchild"]);
   });
 
-  it("leaves out other trees, archived threads, side chats and other environments", () => {
+  it("leaves out other trees, archived and settled threads, side chats and other environments", () => {
     const crew = botCrewThreads({ mainThreadId }, environmentId, [
       thread("unrelated", {
         lineage: {
@@ -53,6 +54,7 @@ describe("botCrewThreads", () => {
         },
       }),
       thread("archived", { archivedAt: "2026-12-04T00:00:00.000Z" }),
+      thread("settled", { settledOverride: "settled" }),
       thread("side-chat", {
         lineage: {
           parentThreadId: mainThreadId,
