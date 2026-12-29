@@ -76,6 +76,7 @@ import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
+  ListTodoIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
@@ -2128,6 +2129,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:todo",
+    searchTerms: ["todo", "to-do", "tasks", "checklist"],
+    title: gt`Open To-do`,
+    icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/todo" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

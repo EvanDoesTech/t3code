@@ -273,7 +273,7 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { SidebarTickTick } from "./sidebar/SidebarTickTick";
+import { SidebarTodo } from "./sidebar/SidebarTodo";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
@@ -4508,7 +4508,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarTickTick />
+      <SidebarTodo />
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );
