@@ -254,3 +254,12 @@ export function moveBot(
   moved.splice(to, 0, botId);
   return moved;
 }
+
+const titleOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Projects in title order, ignoring case, with "app2" before "app10". */
+export function sortProjectsByTitle<P extends { readonly title: string }>(
+  projects: ReadonlyArray<P>,
+): ReadonlyArray<P> {
+  return [...projects].sort((left, right) => titleOrder.compare(left.title, right.title));
+}

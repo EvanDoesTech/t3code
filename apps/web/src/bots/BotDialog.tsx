@@ -1,5 +1,7 @@
+import { sortProjectsByTitle } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { BOT_COLORS, type Bot, type BotIcon } from "@t3tools/contracts/bot";
+import { foldSearchText } from "@t3tools/shared/path";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { BotIcon as BotGlyph, ImageUpIcon } from "lucide-react";
@@ -19,12 +21,16 @@ import {
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+  useComboboxFilter,
+} from "../components/ui/combobox";
+import { SelectButton } from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
 import { cn, randomUUID } from "../lib/utils";
 import { useProjects } from "../state/entities";
@@ -105,7 +111,13 @@ function BotDialog({ request, close }: { request: Request; close: () => void }) 
   const fileInput = useRef<HTMLInputElement>(null);
   const createBot = useAtomCommand(serverEnvironment.createBot, { label: "bot create" });
   const updateBot = useAtomCommand(serverEnvironment.updateBot, { label: "bot update" });
-  const selectedProject = projects.find((project) => project.id === projectId);
+  const { contains } = useComboboxFilter();
+  // Base UI resets a typed query whenever `value` changes identity, so it gets primitive ids.
+  const titles = new Map(
+    sortProjectsByTitle(projects).map((project) => [project.id, project.title]),
+  );
+  const titleOf = (id: ProjectId) => titles.get(id) ?? id;
+  const selectedTitle = projectId === null ? undefined : titles.get(projectId);
   const trimmedName = name.trim();
 
   const submit = async () => {
@@ -250,27 +262,40 @@ function BotDialog({ request, close }: { request: Request; close: () => void }) 
                 <span className="text-xs font-medium text-muted-foreground">
                   <T>Project</T>
                 </span>
-                <Select
-                  value={projectId ?? ""}
-                  onValueChange={(value) => {
-                    if (value !== null) setProjectId(value as ProjectId);
+                <Combobox
+                  items={[...titles.keys()]}
+                  itemToStringLabel={titleOf}
+                  filter={(id: ProjectId, query) =>
+                    // The matcher compares in the system language, where Turkish keeps I and i apart.
+                    contains(foldSearchText(titleOf(id)), foldSearchText(query))
+                  }
+                  value={projectId !== null && titles.has(projectId) ? projectId : null}
+                  onValueChange={(id) => {
+                    if (id !== null) setProjectId(id);
                   }}
+                  autoHighlight
                 >
-                  <SelectTrigger aria-label={gt`Project`}>
-                    <SelectValue
-                      dir={selectedProject ? textDirection(selectedProject.title) : undefined}
-                    >
-                      {selectedProject?.title ?? gt`Choose a project`}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id} label={project.title}>
-                        <span dir={textDirection(project.title)}>{project.title}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
+                  <ComboboxTrigger aria-label={gt`Project`} render={<SelectButton />}>
+                    <span dir={selectedTitle ? textDirection(selectedTitle) : undefined}>
+                      {selectedTitle ?? gt`Choose a project`}
+                    </span>
+                  </ComboboxTrigger>
+                  <ComboboxPopup className="flex flex-col">
+                    <ComboboxSearchInput placeholder={gt`Search projects...`} />
+                    <ComboboxEmpty>
+                      <T>No matching projects.</T>
+                    </ComboboxEmpty>
+                    <ComboboxList scrollAreaClassName="max-h-64">
+                      {(id: ProjectId) => (
+                        <ComboboxItem key={id} value={id}>
+                          <span className="truncate" dir={textDirection(titleOf(id))}>
+                            {titleOf(id)}
+                          </span>
+                        </ComboboxItem>
+                      )}
+                    </ComboboxList>
+                  </ComboboxPopup>
+                </Combobox>
                 {editing !== null && projectId !== editing.projectId ? (
                   <p className="text-xs text-muted-foreground">
                     <T>
