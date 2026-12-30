@@ -7,6 +7,7 @@ import {
   type Bot,
   type BotMemoryEdit,
   type BotMemoryFile,
+  type BotSharedMemory,
   type BotTidyUpEvery,
 } from "@t3tools/contracts/bot";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -70,7 +71,7 @@ export function BotPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as BotsSearch;
-  const { environmentId, bots } = useBots();
+  const { environmentId, bots, shared } = useBots();
   const bot = bots.find((candidate) => candidate.id === search.bot) ?? null;
 
   return (
@@ -131,7 +132,7 @@ export function BotPage() {
           {environmentId === null ? null : bot === null ? (
             <BotList environmentId={environmentId} bots={bots} />
           ) : (
-            <BotDetail key={bot.id} environmentId={environmentId} bot={bot} />
+            <BotDetail key={bot.id} environmentId={environmentId} bot={bot} shared={shared} />
           )}
         </div>
       </div>
@@ -198,8 +199,12 @@ function BotList(props: { readonly environmentId: EnvironmentId; readonly bots: 
   );
 }
 
-function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
-  const { bot, environmentId } = props;
+function BotDetail(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly shared: BotSharedMemory;
+}) {
+  const { bot, environmentId, shared } = props;
   const gt = useGT();
   const navigate = useNavigate();
   const projects = useProjects();
@@ -320,9 +325,22 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
         />
       </div>
 
+      <section className="flex flex-col gap-2 rounded-lg border border-dashed p-4">
+        <MemoryEditor
+          environmentId={environmentId}
+          bot={bot}
+          file="shared"
+          saved={shared.text}
+          title={gt`Shared memory (all bots)`}
+          description={gt`Every bot and its crew load this, bots you create later too, so saving changes it for all of them. A bot's own memory wins where they disagree.`}
+          placeholder={gt`Rules every bot should follow. For example: write commit messages in plain English.`}
+          compact
+        />
+      </section>
+
       <TopicFiles environmentId={environmentId} bot={bot} />
       <BotChats environmentId={environmentId} bot={bot} onOpen={openThread} />
-      <MemoryHistory environmentId={environmentId} bot={bot} />
+      <MemoryHistory environmentId={environmentId} bot={bot} sharedUpdatedAt={shared.updatedAt} />
     </WorkspacePageContainer>
   );
 }
@@ -839,7 +857,11 @@ function BotChats(props: {
   );
 }
 
-function MemoryHistory(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
+function MemoryHistory(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly sharedUpdatedAt: string | null;
+}) {
   const gt = useGT();
   const query = useEnvironmentQuery(
     serverEnvironment.botHistory({
@@ -849,11 +871,11 @@ function MemoryHistory(props: { readonly environmentId: EnvironmentId; readonly 
     useMessages(),
   );
   const refreshHistory = useEffectEvent(() => query.refresh());
-  const updatedAt = props.bot.updatedAt;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- memory edits from agents arrive only as a new bot `updatedAt`, so the history is read again then
+  const changedAt = `${props.bot.updatedAt} ${props.sharedUpdatedAt ?? ""}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- memory edits from agents arrive only as a new bot or shared memory `updatedAt`, so the history is read again then
   useEffect(() => {
-    if (updatedAt) refreshHistory();
-  }, [updatedAt]);
+    if (changedAt) refreshHistory();
+  }, [changedAt]);
   const edits = query.data?.edits ?? [];
   const [open, setOpen] = useState<string | null>(null);
   if (edits.length === 0) return null;
@@ -887,7 +909,9 @@ function MemoryHistory(props: { readonly environmentId: EnvironmentId; readonly 
                   ? gt`Memory`
                   : edit.file === "crew"
                     ? gt`Crew memory`
-                    : topicPath(edit.topic ?? "")}
+                    : edit.file === "shared"
+                      ? gt`Shared memory (all bots)`
+                      : topicPath(edit.topic ?? "")}
                 <span className="text-muted-foreground"> · {editorLabel(edit)}</span>
               </span>
               <span className="shrink-0 text-xs text-muted-foreground">

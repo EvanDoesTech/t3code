@@ -33,9 +33,10 @@ export type BotIcon = typeof BotIcon.Type;
 
 /**
  * `memory` is the bot's MEMORY.md, `crew` what every thread it spawns follows, and `topic` one of
- * its topic files (memory/<topic>.md), which hold the details MEMORY.md points to.
+ * its topic files (memory/<topic>.md), which hold the details MEMORY.md points to. `shared` is the
+ * one memory every bot and its crew load, on this machine.
  */
-export const BotMemoryFile = Schema.Literals(["memory", "crew", "topic"]);
+export const BotMemoryFile = Schema.Literals(["memory", "crew", "topic", "shared"]);
 export type BotMemoryFile = typeof BotMemoryFile.Type;
 
 /** Every turn of the bot or its crew carries this text, so it stays well under a context window. */
@@ -150,7 +151,8 @@ export type BotMemoryEditor = typeof BotMemoryEditor.Type;
 
 export const BotMemoryEdit = Schema.Struct({
   id: TrimmedNonEmptyString,
-  botId: BotId,
+  /** Absent for shared memory, which belongs to no one bot. */
+  botId: Schema.optional(BotId),
   file: BotMemoryFile,
   /** The topic file, when `file` is `topic`. */
   topic: Schema.optional(BotTopicName),
@@ -164,7 +166,17 @@ export type BotMemoryEdit = typeof BotMemoryEdit.Type;
 export const BotListInput = Schema.Struct({});
 export type BotListInput = typeof BotListInput.Type;
 
-export const BotListResult = Schema.Struct({ bots: Schema.Array(Bot) });
+/** Every bot loads it, so it comes once with the list instead of on each bot. */
+export const BotSharedMemory = Schema.Struct({
+  text: Schema.String,
+  updatedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotSharedMemory = typeof BotSharedMemory.Type;
+
+export const BotListResult = Schema.Struct({
+  bots: Schema.Array(Bot),
+  shared: BotSharedMemory,
+});
 export type BotListResult = typeof BotListResult.Type;
 
 export const BotCreateInput = Schema.Struct({
@@ -193,6 +205,7 @@ export const BotUpdateInput = Schema.Struct({
 export type BotUpdateInput = typeof BotUpdateInput.Type;
 
 export const BotSetMemoryInput = Schema.Struct({
+  /** With `file: "shared"`, the bot whose page saved it; the edit reaches every bot. */
   id: BotId,
   file: BotMemoryFile,
   /** The topic file, when `file` is `topic`; saving empty text deletes it. */

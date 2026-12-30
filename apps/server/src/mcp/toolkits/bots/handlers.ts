@@ -1,4 +1,4 @@
-import type { BotId } from "@t3tools/contracts/bot";
+import type { BotId, BotMemoryEditor } from "@t3tools/contracts/bot";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as BotActions from "../../../botActions.ts";
@@ -55,6 +55,8 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
   bot_memory_read: McpToolAccess.reads(({ botId, topic }) =>
     Effect.gen(function* () {
       const bot = yield* resolveBot(botId);
+      const bots = yield* Bots.BotService;
+      const shared = yield* bots.sharedMemory().pipe(Effect.mapError(toFailure));
       const file =
         topic === undefined ? undefined : bot.topics.find((candidate) => candidate.name === topic);
       if (topic !== undefined && file === undefined)
@@ -64,6 +66,7 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
         name: bot.name,
         memory: bot.memory,
         crewMemory: bot.crewMemory,
+        sharedMemory: shared.text,
         topics: bot.topics.map((entry) => ({
           name: entry.name,
           lines: entry.text.split("\n").filter((line) => line.trim() !== "").length,
@@ -75,7 +78,6 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
   bot_memory_edit: McpToolAccess.writes(
     ({ botId, file, topic, op, text, find }) =>
       Effect.gen(function* () {
-        const target = yield* resolveBot(botId);
         const own = yield* callerBot;
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const bots = yield* Bots.BotService;
@@ -83,21 +85,25 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
           return yield* failure("`replace` needs `find`.");
         if (file === "topic" && topic === undefined)
           return yield* failure('`file: "topic"` needs `topic`.');
+        const operation: Bots.BotMemoryOperation =
+          op === "replace" ? { op, find: find ?? "", text } : { op, text };
+        const editor: BotMemoryEditor =
+          scope.thread === undefined
+            ? { kind: "user" }
+            : {
+                kind: "agent",
+                threadId: scope.thread.threadId,
+                ...(own === undefined ? {} : { botId: own.bot.id }),
+              };
+        if (file === "shared") {
+          const shared = yield* bots
+            .editSharedMemory({ operation, editor })
+            .pipe(Effect.mapError(toFailure));
+          return { file, length: shared.text.length };
+        }
+        const target = yield* resolveBot(botId);
         const bot = yield* bots
-          .editMemory({
-            id: target.id,
-            file,
-            topic,
-            operation: op === "replace" ? { op, find: find ?? "", text } : { op, text },
-            editor:
-              scope.thread === undefined
-                ? { kind: "user" }
-                : {
-                    kind: "agent",
-                    threadId: scope.thread.threadId,
-                    ...(own === undefined ? {} : { botId: own.bot.id }),
-                  },
-          })
+          .editMemory({ id: target.id, file, topic, operation, editor })
           .pipe(Effect.mapError(toFailure));
         const after =
           file === "memory"

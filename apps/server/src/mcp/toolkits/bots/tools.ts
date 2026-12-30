@@ -47,7 +47,7 @@ const BotListTool = Tool.make("bot_list", {
 const BotMemoryReadTool = Tool.make("bot_memory_read", {
   ...shared,
   description:
-    "Read a bot's memory: MEMORY.md (what the bot keeps for itself, whole), crew memory (what every thread it spawns follows), and the list of its topic files (memory/<topic>.md, the details MEMORY.md points to; `archive` holds retired lines). Pass `topic` to read one topic file.",
+    "Read a bot's memory: MEMORY.md (what the bot keeps for itself, whole), crew memory (what every thread it spawns follows), the list of its topic files (memory/<topic>.md, the details MEMORY.md points to; `archive` holds retired lines), and shared memory (what every bot and its crew follow). Pass `topic` to read one topic file.",
   parameters: Schema.Struct({
     botId: OptionalBotId,
     topic: Schema.optionalKey(BotTopicName.annotate({ description: "A topic file to read." })),
@@ -57,6 +57,7 @@ const BotMemoryReadTool = Tool.make("bot_memory_read", {
     name: Schema.String,
     memory: Schema.String,
     crewMemory: Schema.String,
+    sharedMemory: Schema.String,
     topics: Schema.Array(Schema.Struct({ name: Schema.String, lines: Schema.Int })),
     topic: Schema.optionalKey(Schema.Struct({ name: Schema.String, text: Schema.String })),
   }),
@@ -69,12 +70,12 @@ const BotMemoryReadTool = Tool.make("bot_memory_read", {
 const BotMemoryEditTool = Tool.make("bot_memory_edit", {
   ...shared,
   description:
-    "Change a bot's memory, crew memory or one of its topic files, yours or another bot's. `append` adds lines at the end, `replace` swaps the exact text in `find` (it must occur once) for `text`, `set` replaces the whole file (an empty topic file is deleted). MEMORY.md is one dated line per fact, newest first; details go in a topic file with a pointer line in MEMORY.md. Asked to change every bot's memory: `bot_list`, then one edit per bot.",
+    "Change a bot's memory, crew memory or one of its topic files, yours or another bot's, or the shared memory every bot loads. `append` adds lines at the end, `replace` swaps the exact text in `find` (it must occur once) for `text`, `set` replaces the whole file (an empty topic file is deleted). MEMORY.md is one dated line per fact, newest first; details go in a topic file with a pointer line in MEMORY.md. A rule for every bot, bots made later included, goes in `shared` once, not in each bot's memory.",
   parameters: Schema.Struct({
     botId: OptionalBotId,
     file: BotMemoryFile.annotate({
       description:
-        "`memory` is the bot's MEMORY.md; `crew` is what its spawned threads follow; `topic` is memory/<topic>.md, named in `topic`.",
+        "`memory` is the bot's MEMORY.md; `crew` is what its spawned threads follow; `topic` is memory/<topic>.md, named in `topic`; `shared` is what every bot and its crew follow (`botId` is ignored).",
     }),
     topic: Schema.optionalKey(
       BotTopicName.annotate({
@@ -86,8 +87,9 @@ const BotMemoryEditTool = Tool.make("bot_memory_edit", {
     find: Schema.optionalKey(Schema.String.annotate({ description: "With `replace` only." })),
   }),
   success: Schema.Struct({
-    id: BotId,
-    name: Schema.String,
+    /** Absent for `shared`, which belongs to no one bot. */
+    id: Schema.optionalKey(BotId),
+    name: Schema.optionalKey(Schema.String),
     file: BotMemoryFile,
     length: Schema.Int,
   }),

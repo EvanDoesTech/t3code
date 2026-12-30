@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { Bot, BotCreateInput } from "@t3tools/contracts/bot";
+import type { Bot, BotCreateInput, BotSharedMemory } from "@t3tools/contracts/bot";
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -13,18 +13,24 @@ import { useEnvironmentQuery } from "../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 
 const NO_BOTS: ReadonlyArray<Bot> = [];
+const NO_SHARED_MEMORY: BotSharedMemory = { text: "", updatedAt: null };
 
 /** Bots run on this machine only, so they always come from the primary environment. */
 export function useBots(): {
   readonly environmentId: EnvironmentId | null;
   readonly bots: ReadonlyArray<Bot>;
+  readonly shared: BotSharedMemory;
 } {
   const environmentId = usePrimaryEnvironmentId();
   const query = useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.botsLive({ environmentId, input: {} }),
     useMessages(),
   );
-  return { environmentId, bots: query.data?.bots ?? NO_BOTS };
+  return {
+    environmentId,
+    bots: query.data?.bots ?? NO_BOTS,
+    shared: query.data?.shared ?? NO_SHARED_MEMORY,
+  };
 }
 
 /** The model and modes a new thread in the project would start with, for a bot's main thread. */
