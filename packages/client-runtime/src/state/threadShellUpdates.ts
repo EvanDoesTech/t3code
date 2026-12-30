@@ -7,6 +7,7 @@ import type {
   ReorderPinnedThreadInput,
   SetThreadAutoSettleInput,
   SetThreadGroupInput,
+  SetThreadTldrInput,
   SnoozeThreadInput,
   UnsettleThreadInput,
   UpdateThreadMetadataInput,
@@ -94,6 +95,13 @@ export const setAutoSettle =
     ...thread,
     autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
   });
+
+export const setTldr =
+  (input: Pick<SetThreadTldrInput, "enabled">): ThreadShellUpdate =>
+  (thread) => {
+    const { tldrOff: _tldrOff, ...rest } = thread;
+    return input.enabled ? rest : { ...thread, tldrOff: true };
+  };
 
 export const pin =
   (input: Pick<PinThreadInput, "orderKey">): ThreadShellUpdate =>

@@ -669,6 +669,7 @@ export default function ChatView(props: ChatViewProps) {
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
+  const setThreadTldr = useOrchestrationCommand(threadEnvironment.setTldr);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -3158,6 +3159,18 @@ export default function ChatView(props: ChatViewProps) {
     setKeepFullHistory(routeThreadKey, !keepFullHistory);
   };
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
+  // On by default for every thread; a draft keeps its choice until the thread exists.
+  const tldrOn = serverThread ? serverThread.tldrOff !== true : draftThread?.tldrOff !== true;
+  const toggleTldrStable = useStableCallback(() => {
+    if (serverThread) {
+      void setThreadTldr({
+        environmentId: serverThread.environmentId,
+        input: { threadId: serverThread.id, enabled: !tldrOn },
+      });
+      return;
+    }
+    setDraftThreadContext(composerDraftTarget, { tldrOff: tldrOn });
+  });
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
@@ -3704,6 +3717,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationsActive,
     panelAnimationDurationMs,
     keepFullHistory,
+    tldrOn,
     freshSessionAvailable: freshSessionCommandAvailable,
     onForkLatest,
     resumeCompactionTokens,
@@ -4607,6 +4621,8 @@ export default function ChatView(props: ChatViewProps) {
                                 resumeCompactionTokens={resumeCompactionTokens}
                                 keepFullHistory={keepFullHistory}
                                 onToggleKeepFullHistory={toggleKeepFullHistoryStable}
+                                tldrOn={tldrOn}
+                                onToggleTldr={toggleTldrStable}
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onForkLatest={onForkLatest}

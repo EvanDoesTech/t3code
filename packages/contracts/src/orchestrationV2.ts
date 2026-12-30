@@ -673,6 +673,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** The composer's TL;DR toggle is off. Absent: on, the default for every thread. */
+  tldrOff: Schema.optional(Schema.Literal(true)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -800,6 +802,22 @@ export function withMessageSenderNote(
             : undefined;
   if (note === undefined || LEADING_COMMAND.test(text)) return text;
   return text === "" ? note : `${note}\n\n${text}`;
+}
+
+const TLDR_SKILL_MENTION = /(?:^|\s)\p{Sc}tldr(?![\p{L}\p{N}_:-])/u;
+
+/**
+ * A TL;DR message leads with the canonical `$tldr` skill mention, which each adapter turns into
+ * its provider's own invocation. A provider command such as `/compact` must start the prompt, so
+ * it is sent unchanged.
+ */
+export function withTldrSkill(
+  message: { readonly createdBy: OrchestrationV2Actor; readonly tldr?: true | undefined },
+  text: string,
+): string {
+  if (message.createdBy !== "user" || message.tldr !== true) return text;
+  if (/^\s*\//.test(text) || TLDR_SKILL_MENTION.test(text)) return text;
+  return text === "" ? "$tldr" : `$tldr ${text}`;
 }
 
 export type OrchestrationV2GoalCommand =
@@ -1804,6 +1822,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
    * the workflow's opening instead and keep the script behind a disclosure.
    */
   workflowScript: Schema.optional(Schema.Boolean),
+  /** Sent with the composer's TL;DR toggle on: providers get the tldr skill, the timeline shows `text`. */
+  tldr: Schema.optional(Schema.Literal(true)),
   id: MessageId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -2894,6 +2914,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  tldrOff: Schema.optional(Schema.Literal(true)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -2984,6 +3005,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
+  tldrOff: OrchestrationV2ThreadShell.fields.tldrOff,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -3675,6 +3697,7 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    tldrOff: Schema.optional(Schema.Literal(true)),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3708,6 +3731,7 @@ export const OrchestrationV2Command = Schema.Union([
         senderThreadId: Schema.optional(ThreadId),
         linkedSender: Schema.optional(OrchestrationV2LinkedSender),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+        tldr: Schema.optional(Schema.Literal(true)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
     ),
@@ -3806,6 +3830,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+  }),
+  Schema.Struct({
+    /** The composer's TL;DR toggle. Clients read it to mark the messages they send. */
+    type: Schema.Literal("thread.tldr.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    enabled: Schema.Boolean,
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */
@@ -3987,6 +4018,8 @@ export const OrchestrationV2Command = Schema.Union([
     freshContext: Schema.optional(Schema.Boolean),
     /** Asks the run for a result as data matching this JSON Schema. Never steers. */
     outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+    /** The user sent it from a composer with TL;DR on. Agent and scheduled sends never set it. */
+    tldr: Schema.optional(Schema.Literal(true)),
     commandId: CommandId,
     threadId: ThreadId,
     messageId: MessageId,
@@ -4653,12 +4686,15 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** A new thread starts with its TL;DR toggle off. Ignored for an existing thread. */
+  tldrOff: Schema.optional(Schema.Literal(true)),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),
       text: Schema.String,
       context: Schema.optional(OrchestrationMessageContext),
       attachments: Schema.Array(ChatAttachment),
+      tldr: Schema.optional(Schema.Literal(true)),
     }),
   ),
 });

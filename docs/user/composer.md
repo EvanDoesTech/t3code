@@ -178,6 +178,8 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
+**TL;DR**, next to the model picker, invokes a skill named `tldr` with every message you send from the composer. It is on for each new thread; turn it off per thread, and the choice follows the thread to your other devices. Your message shows as you typed it. Install a `tldr` skill for each provider you use, or the agent sees an unknown skill. Messages that start with a `/` command, and messages other agents or scheduled tasks send, go unchanged.
+
 ## Goals
 
 With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.

@@ -53,6 +53,7 @@ interface MultipleModelSendInput {
   readonly promptRef: { current: string };
   readonly runtimeMode: RuntimeMode;
   readonly startFromOrigin: boolean;
+  readonly tldrOn: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
@@ -75,6 +76,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     promptRef,
     runtimeMode,
     startFromOrigin,
+    tldrOn,
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
@@ -184,6 +186,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                     messageId: newMessageId(),
                     role: "user",
                     attachments,
+                    ...(tldrOn ? { tldr: true } : {}),
                     ...withMessageContext({
                       text: target.text,
                       context,
@@ -204,6 +207,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       worktreePath: null,
                       createdAt: createdAt,
                       ...(group ? { group } : {}),
+                      ...(tldrOn ? {} : { tldrOff: true as const }),
                     },
                     prepareWorktree: {
                       projectCwd: project.workspaceRoot,

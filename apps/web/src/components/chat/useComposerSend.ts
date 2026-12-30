@@ -282,6 +282,8 @@ interface ComposerSendInput {
   readonly panelAnimationsActive: boolean;
   readonly panelAnimationDurationMs: number;
   readonly keepFullHistory: boolean;
+  /** The thread's TL;DR toggle; each send from the composer carries it. */
+  readonly tldrOn: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
   readonly onForkLatest: ForkLatest | undefined;
@@ -384,6 +386,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationsActive,
     panelAnimationDurationMs,
     keepFullHistory,
+    tldrOn,
     freshSessionAvailable,
     onForkLatest,
     resumeCompactionTokens,
@@ -447,6 +450,7 @@ export function useComposerSend(input: ComposerSendInput) {
     promptRef,
     runtimeMode,
     startFromOrigin,
+    tldrOn,
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
@@ -1691,6 +1695,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(tldrOn ? {} : { tldrOff: true as const }),
                     },
                   }
                 : {
@@ -1738,6 +1743,7 @@ export function useComposerSend(input: ComposerSendInput) {
             messageId: messageIdForSend,
             role: "user",
             attachments: turnAttachmentsResult.value,
+            ...(tldrOn ? { tldr: true } : {}),
             ...withMessageContext({
               text: outgoingMessageText,
               context: buildOutgoingMessageContext(

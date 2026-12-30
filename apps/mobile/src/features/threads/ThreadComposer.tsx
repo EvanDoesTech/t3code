@@ -8,6 +8,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
@@ -412,6 +413,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+  const setThreadTldr = useAtomCommand(threadEnvironment.setTldr);
   // Updating a queued message saves `/usage-limits` as its text.
   const usageLimitsOffered =
     queuedEdit === null &&
@@ -957,6 +959,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </View>
   );
 
+  const tldrOn = props.selectedThread.tldrOff !== true;
+  const tldrControl = (
+    <ComposerInlineControl
+      size={usesLargeControls ? "large" : "regular"}
+      label={gt`TL;DR`}
+      selected={tldrOn}
+      showChevron={false}
+      disabled={!props.canOperateThread}
+      accessibilityLabel={
+        tldrOn ? gt`TL;DR on: sends use your tldr skill` : gt`TL;DR off: sends go as typed`
+      }
+      accessibilityHint={tldrOn ? gt`Turns TL;DR off` : gt`Turns TL;DR on`}
+      onPress={() =>
+        void setThreadTldr({
+          environmentId: props.selectedThread.environmentId,
+          input: { threadId: props.selectedThread.id, enabled: !tldrOn },
+        })
+      }
+    />
+  );
+
   const compactBeforeSend =
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
       ? props.compactBeforeSend
@@ -1353,6 +1376,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {tldrControl}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationButton

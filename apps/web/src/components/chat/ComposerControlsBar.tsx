@@ -18,6 +18,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { cn } from "~/lib/utils";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -85,6 +86,8 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  tldrOn: boolean;
+  onToggleTldr: () => void;
 }) {
   const {
     environmentId,
@@ -265,6 +268,25 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <ComposerControl
+              size={controlSize}
+              aria-pressed={props.tldrOn}
+              aria-label={gt`TL;DR replies`}
+              onClick={props.onToggleTldr}
+            />
+          }
+        >
+          <span data-composer-control-label>{gt`TL;DR`}</span>
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          {props.tldrOn
+            ? gt`TL;DR on: sends use your tldr skill.`
+            : gt`TL;DR off: sends go as typed.`}
+        </TooltipPopup>
+      </Tooltip>
       {composerModelPicker}
 
       <>

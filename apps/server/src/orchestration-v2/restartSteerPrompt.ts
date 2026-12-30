@@ -2,6 +2,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
+  withTldrSkill,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -58,10 +59,13 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       .map((part, index) => {
         const text = withMessageSenderNote(
           part,
-          projectComposerContextForProvider({
-            text: part.text,
-            records: part.context?.records ?? [],
-          }),
+          withTldrSkill(
+            part,
+            projectComposerContextForProvider({
+              text: part.text,
+              records: part.context?.records ?? [],
+            }),
+          ),
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
           ? `User message:\n${text}`

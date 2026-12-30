@@ -176,6 +176,10 @@ export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
 
+export interface SetThreadTldrInput extends ThreadCommandInput {
+  readonly enabled: boolean;
+}
+
 export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
@@ -194,6 +198,8 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** The draft turned TL;DR off, so the new thread starts with it off. */
+    readonly tldrOff?: true;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -225,6 +231,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
     readonly context?: import("@t3tools/contracts/composerContext").OrchestrationMessageContext;
     readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
+    /** Sent from a composer with TL;DR on. */
+    readonly tldr?: boolean;
   };
   readonly modelSelection?: ModelSelection;
   readonly titleSeed?: string;
@@ -875,6 +883,17 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
   },
 );
 
+export const setThreadTldr = Effect.fn("EnvironmentCommands.setThreadTldr")(function* (
+  input: SetThreadTldrInput,
+) {
+  return yield* dispatch({
+    type: "thread.tldr.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    enabled: input.enabled,
+  });
+});
+
 export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
   input: SetThreadGroupInput,
 ) {
@@ -960,11 +979,13 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.tldrOff === true ? { tldrOff: true as const } : {}),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,
         ...(context ? { context } : {}),
         attachments,
+        ...(input.message.tldr === true ? { tldr: true as const } : {}),
       },
     });
     return yield* resend ? resendAfterSocketLoss(launch) : launch;
@@ -993,6 +1014,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(input.message.idleCompaction === undefined
           ? {}
           : { idleCompaction: input.message.idleCompaction }),
+        ...(input.message.tldr === true ? { tldr: true as const } : {}),
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
@@ -1023,6 +1045,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(input.message.idleCompaction === undefined
         ? {}
         : { idleCompaction: input.message.idleCompaction }),
+      ...(input.message.tldr === true ? { tldr: true as const } : {}),
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),

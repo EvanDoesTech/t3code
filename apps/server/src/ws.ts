@@ -3889,6 +3889,7 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.tldrOff === true ? { tldrOff: true as const } : {}),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -3901,6 +3902,9 @@ const layerWsRpc = (
                                 ...(input.initialMessage.context === undefined
                                   ? {}
                                   : { context: input.initialMessage.context }),
+                                ...(input.initialMessage.tldr === true
+                                  ? { tldr: true as const }
+                                  : {}),
                               },
                             }),
                         createdBy: "user",

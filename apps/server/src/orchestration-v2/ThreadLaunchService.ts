@@ -115,6 +115,8 @@ export interface ThreadLaunchInitialMessage {
     | undefined;
   /** Ask the first run for a result as data matching this JSON Schema. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
+  /** Typed in a composer with TL;DR on. */
+  readonly tldr?: true;
 }
 
 export interface ThreadLaunchInput {
@@ -134,6 +136,8 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** A new thread starts with its TL;DR toggle off. */
+  readonly tldrOff?: true;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1725,6 +1729,7 @@ const make = Effect.gen(function* () {
               ...(input.initialMessage.outputSchema === undefined
                 ? {}
                 : { outputSchema: input.initialMessage.outputSchema }),
+              ...(input.initialMessage.tldr === true ? { tldr: true as const } : {}),
               ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
             };
       const claimDispatch =
@@ -1752,6 +1757,7 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.tldrOff === true ? { tldrOff: true as const } : {}),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),

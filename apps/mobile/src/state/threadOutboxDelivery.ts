@@ -1082,6 +1082,7 @@ export function createThreadOutboxDelivery(): {
             ),
           ),
           attachments: prepared.attachments,
+          ...(queuedMessage.tldr ? { tldr: true } : {}),
         },
         modelSelection: sendSettings.modelSelection,
         titleSeed: deriveThreadTitleSeed(
@@ -1280,6 +1281,7 @@ export function createThreadOutboxDelivery(): {
             ),
           ),
           uploadedAttachments: prepared.attachments,
+          ...(queuedMessage.tldr ? { tldr: true } : {}),
           modelSelection: sendSettings.modelSelection,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,

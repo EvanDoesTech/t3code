@@ -866,6 +866,8 @@ export function NewTaskFlowProvider(
         managedPolicy,
       ),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      // A new thread's TL;DR toggle starts on; the thread composer turns it off.
+      tldr: true,
       creation: {
         projectId: selectedProject.id,
         projectTitle: selectedProject.title,

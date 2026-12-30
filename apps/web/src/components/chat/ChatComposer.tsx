@@ -557,6 +557,9 @@ export interface ChatComposerProps {
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
+  /** Sends from this composer invoke the user's tldr skill. */
+  tldrOn: boolean;
+  onToggleTldr: () => void;
   onUsageLimitsCommand?: (() => void) | undefined;
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
@@ -3548,6 +3551,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
+        tldrOn={props.tldrOn}
+        onToggleTldr={props.onToggleTldr}
       />
     </RuntimeModeLimitsTargetContext>
   );

@@ -26,6 +26,8 @@ export interface ProjectThreadStartTurnSpec {
   readonly titleText?: string;
   readonly context?: OrchestrationMessageContext;
   readonly uploadedAttachments: ReadonlyArray<UploadedMobileAttachment | ChatAttachment>;
+  /** Sent with TL;DR on; the new thread's toggle starts the same way. */
+  readonly tldr?: boolean;
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -58,6 +60,7 @@ export function buildProjectThreadStartTurnInput(
       text: spec.text,
       ...(spec.context ? { context: spec.context } : {}),
       attachments: spec.uploadedAttachments,
+      ...(spec.tldr ? { tldr: true } : {}),
     },
     modelSelection: spec.modelSelection,
     titleSeed: title,
@@ -74,6 +77,7 @@ export function buildProjectThreadStartTurnInput(
         worktreePath: isWorktree ? null : spec.worktreePath,
         createdAt: spec.createdAt,
         ...(spec.group ? { group: spec.group } : {}),
+        ...(spec.tldr ? {} : { tldrOff: true as const }),
       },
       ...(isWorktree
         ? {

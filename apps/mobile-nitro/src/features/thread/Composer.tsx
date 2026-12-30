@@ -14,7 +14,11 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -158,7 +162,12 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -494,6 +503,47 @@ function ComposerNotice(props: {
         </Pressable>
       ) : null}
     </View>
+  );
+}
+
+/** The thread's TL;DR toggle: while on, each send asks the provider for the user's tldr skill. */
+function TldrChip(props: { readonly threadRef: ScopedThreadRef; readonly enabled: boolean }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const on =
+    useAtomValue(environmentThreadShells.threadShellAtom(props.threadRef))?.tldrOff !== true;
+  return (
+    <Pressable
+      onPress={() => {
+        if (!props.enabled) return;
+        void runAtomCommand(appAtomRegistry, threadEnvironment.setTldr, {
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId, enabled: !on },
+        });
+      }}
+      accessibilityTitle={
+        on ? m(msg("TL;DR on: sends use your tldr skill")) : m(msg("TL;DR off: sends go as typed"))
+      }
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        height: BUTTON,
+        paddingLeft: 6,
+        paddingRight: 6,
+        flexShrink: 0,
+      }}
+      style={{ opacity: props.enabled ? 1 : 0.45 }}
+    >
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={on ? theme.foreground : theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
+        {m(msg("TL;DR"))}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -1469,6 +1519,10 @@ export const Composer = memo(function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
+      ...(appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))?.tldrOff ===
+      true
+        ? {}
+        : { tldr: true }),
       modelSelection: picks.selection,
       onSent: messageSent,
     });
@@ -1802,6 +1856,7 @@ export const Composer = memo(function Composer(props: {
   const trailingControls = (
     <>
       {compactControl}
+      <TldrChip threadRef={props.threadRef} enabled={canOperate} />
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}

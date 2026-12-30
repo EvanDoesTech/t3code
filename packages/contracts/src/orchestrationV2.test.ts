@@ -30,6 +30,7 @@ import {
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
+  withTldrSkill,
 } from "./orchestrationV2.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -716,6 +717,22 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("withTldrSkill", () => {
+  const on = { createdBy: "user", tldr: true } as const;
+  it.each([
+    [on, "explain this", "$tldr explain this"],
+    [on, "", "$tldr"],
+    // A provider command must lead the prompt.
+    [on, "/compact", "/compact"],
+    [on, "use $tldr here", "use $tldr here"],
+    [{ createdBy: "user" }, "explain this", "explain this"],
+    // Agent and MCP sends never carry the composer's toggle.
+    [{ createdBy: "agent", tldr: true }, "explain this", "explain this"],
+  ] as const)("sends %j's message %j as %j", (message, text, expected) => {
+    expect(withTldrSkill(message, text)).toBe(expected);
   });
 });
 

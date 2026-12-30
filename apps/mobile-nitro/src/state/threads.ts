@@ -378,6 +378,8 @@ export function sendMessage(
     readonly freshContext?: boolean;
     /** apps/mobile's compact-before-send: `/compact` the idle thread's history, then send. */
     readonly compactFirst?: boolean;
+    /** The composer's TL;DR toggle; the server adds the tldr skill to the provider prompt. */
+    readonly tldr?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
@@ -438,6 +440,7 @@ export function sendMessage(
           ),
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
+          ...(input.tldr ? { tldr: true } : {}),
         },
         ...(modelSelection ? { modelSelection } : {}),
         runtimeMode,

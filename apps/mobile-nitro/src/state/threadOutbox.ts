@@ -383,6 +383,8 @@ async function deliver(chat: QueuedNewChat) {
             text: restoreAttachmentOnlyBootstrapPrompt(chat.text, uploaded.references.length > 0),
             attachments: uploaded.references,
             ...(chat.context ? { context: chat.context } : {}),
+            // A new thread's TL;DR toggle starts on; the thread composer turns it off.
+            tldr: true,
           },
           modelSelection: chat.modelSelection,
           titleSeed: chat.title,

@@ -1440,6 +1440,7 @@ function ThreadRouteContent(
           titleText: selectedThread.title,
           ...(setupMessage.context ? { context: setupMessage.context } : {}),
           uploadedAttachments: setupMessage.attachments,
+          tldr: selectedThread.tldrOff !== true,
           modelSelection: selectedThread.modelSelection,
           runtimeMode: selectedThread.runtimeMode,
           interactionMode: selectedThread.interactionMode,
