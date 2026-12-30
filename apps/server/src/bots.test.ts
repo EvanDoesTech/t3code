@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { BOT_MEMORY_MAX_LENGTH, BotId, type Bot } from "@t3tools/contracts/bot";
+import {
+  BOT_MEMORY_MAX_LENGTH,
+  BotFolderId,
+  BotId,
+  type Bot,
+  type BotFolder,
+} from "@t3tools/contracts/bot";
 
 import { applyMemoryOperation, botTurnContext } from "./bots.ts";
 
@@ -46,6 +52,7 @@ describe("botTurnContext", () => {
     name: "Release helper",
     icon: { kind: "color", color: "#6366f1" },
     projectId: ProjectId.make("project-1"),
+    folderId: null,
     mainThreadId: ThreadId.make("thread-main"),
     memory: "- 2026-12-01 Ship on Fridays.",
     crewMemory: "Run the Convex setup first.",
@@ -67,24 +74,52 @@ describe("botTurnContext", () => {
     updatedAt: "2026-12-03T00:00:00.000Z",
   };
 
+  const folder: BotFolder = {
+    id: BotFolderId.make("bot-folder:1"),
+    name: "Docs",
+    memory: "Link every page from the index.",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-04T00:00:00.000Z",
+  };
+  const inFolder: Bot = { ...bot, folderId: folder.id };
+
+  it("loads shared, then folder, then the bot's own memory, and says the narrower wins", () => {
+    const main = botTurnContext(inFolder, "main", shared, folder).text;
+    const at = (heading: string) => main.indexOf(heading);
+    expect(at("## Shared memory (all bots)")).toBeGreaterThan(-1);
+    expect(at("## Shared memory (all bots)")).toBeLessThan(at('## Folder memory (folder "Docs")'));
+    expect(at('## Folder memory (folder "Docs")')).toBeLessThan(at("## Your memory (MEMORY.md)"));
+    expect(main).toContain("Link every page from the index.");
+    expect(main).toContain("your own memory over folder memory over shared memory");
+
+    const crew = botTurnContext(inFolder, "crew", shared, folder).text;
+    expect(crew.indexOf('## Folder memory (folder "Docs")')).toBeLessThan(
+      crew.indexOf("## Crew memory (CREW.md)"),
+    );
+    expect(crew).toContain("crew memory over folder memory over shared memory");
+
+    expect(botTurnContext(inFolder, "main", shared, folder).updatedAt).toBe(folder.updatedAt);
+  });
+
   it("puts shared memory before the bot's own and says the bot's own wins", () => {
-    const main = botTurnContext(bot, "main", shared).text;
+    const main = botTurnContext(bot, "main", shared, null).text;
     expect(main.indexOf("## Shared memory (all bots)")).toBeLessThan(
       main.indexOf("## Your memory (MEMORY.md)"),
     );
     expect(main).toContain("Write commit messages in plain English.");
-    expect(main).toContain("your own memory wins where they disagree");
+    expect(main).toContain("your own memory over shared memory");
+    expect(main).not.toContain("Folder memory");
 
-    const crew = botTurnContext(bot, "crew", shared).text;
+    const crew = botTurnContext(bot, "crew", shared, null).text;
     expect(crew.indexOf("## Shared memory (all bots)")).toBeLessThan(
       crew.indexOf("## Crew memory (CREW.md)"),
     );
-    expect(crew).toContain("crew memory wins");
+    expect(crew).toContain("crew memory over shared memory");
   });
 
   it("changes its updatedAt when only shared memory changed", () => {
-    expect(botTurnContext(bot, "main", shared).updatedAt).toBe(shared.updatedAt);
-    expect(botTurnContext(bot, "chat", { text: "", updatedAt: null }).updatedAt).toBe(
+    expect(botTurnContext(bot, "main", shared, null).updatedAt).toBe(shared.updatedAt);
+    expect(botTurnContext(bot, "chat", { text: "", updatedAt: null }, null).updatedAt).toBe(
       bot.updatedAt,
     );
   });

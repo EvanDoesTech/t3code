@@ -1,8 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { BotId } from "@t3tools/contracts/bot";
+import { BotFolderId, BotId } from "@t3tools/contracts/bot";
 
-import { botCrewThreads, botMainThreadIds, botOpenChatThreads, moveBot, sortBots } from "./bots.ts";
+import {
+  botCrewThreads,
+  botMainThreadIds,
+  botOpenChatThreads,
+  moveBot,
+  moveInBotSidebar,
+  sortBotSidebar,
+  sortBots,
+} from "./bots.ts";
 
 const environmentId = EnvironmentId.make("env-local");
 const mainThreadId = ThreadId.make("bot-main");
@@ -169,5 +177,49 @@ describe("sortBots", () => {
   it("moves a bot one place and stops at the ends", () => {
     expect(moveBot(["a", "b", "c"], "c", -1)).toEqual(["a", "c", "b"]);
     expect(moveBot(["a", "b", "c"], "a", -1)).toEqual(["a", "b", "c"]);
+  });
+
+  describe("with folders", () => {
+    const work = BotFolderId.make("work");
+    const empty = BotFolderId.make("empty");
+    const folders = [
+      { id: work, createdAt: "2026-11-01T00:00:00.000Z" },
+      { id: empty, createdAt: "2026-12-04T00:00:00.000Z" },
+    ];
+    const foldered = bots.map((bot) => ({
+      ...bot,
+      folderId: bot.id === "old" || bot.id === "replied" ? work : null,
+    }));
+    const shape = (
+      entries: ReturnType<
+        typeof sortBotSidebar<(typeof foldered)[number], (typeof folders)[number]>
+      >,
+    ) =>
+      entries.map((entry) =>
+        entry.kind === "bot" ? entry.bot.id : [entry.folder.id, ...entry.bots.map((bot) => bot.id)],
+      );
+
+    it("puts a folder where its most recent bot is, with its bots sorted inside", () => {
+      const entries = sortBotSidebar(foldered, folders, environmentId, threads, "recent", []);
+      expect(shape(entries)).toEqual(["crewed", ["work", "replied", "old"], ["empty"], "quiet"]);
+    });
+
+    it("ranks folders and bots in one manual order and moves a row among its siblings", () => {
+      const entries = sortBotSidebar(foldered, folders, environmentId, threads, "manual", [
+        "quiet",
+        "work",
+        "old",
+        "replied",
+      ]);
+      expect(shape(entries)).toEqual(["quiet", ["work", "old", "replied"], "crewed", ["empty"]]);
+      const moved = moveInBotSidebar(entries, "replied", -1);
+      expect(
+        shape(sortBotSidebar(foldered, folders, environmentId, threads, "manual", moved)),
+      ).toEqual(["quiet", ["work", "replied", "old"], "crewed", ["empty"]]);
+      const folderMoved = moveInBotSidebar(entries, "work", -1);
+      expect(
+        shape(sortBotSidebar(foldered, folders, environmentId, threads, "manual", folderMoved)),
+      ).toEqual([["work", "old", "replied"], "quiet", "crewed", ["empty"]]);
+    });
   });
 });

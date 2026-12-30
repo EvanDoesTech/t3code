@@ -2236,6 +2236,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:undo-tidy-up",
       tag: WS_METHODS.botsUndoTidyUp,
     }),
+    createBotFolder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:create-folder",
+      tag: WS_METHODS.botsCreateFolder,
+    }),
+    updateBotFolder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:update-folder",
+      tag: WS_METHODS.botsUpdateFolder,
+    }),
+    deleteBotFolder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:delete-folder",
+      tag: WS_METHODS.botsDeleteFolder,
+    }),
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",
       tag: WS_METHODS.homeWidgetsDelete,

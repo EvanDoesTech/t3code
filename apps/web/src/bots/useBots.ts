@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { Bot, BotCreateInput, BotSharedMemory } from "@t3tools/contracts/bot";
+import type { Bot, BotCreateInput, BotFolder, BotSharedMemory } from "@t3tools/contracts/bot";
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -15,12 +15,14 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../state/server
 import { useAtomCommand } from "../state/use-atom-command";
 
 const NO_BOTS: ReadonlyArray<Bot> = [];
+const NO_FOLDERS: ReadonlyArray<BotFolder> = [];
 const NO_SHARED_MEMORY: BotSharedMemory = { text: "", updatedAt: null };
 
 /** Bots run on this machine only, so they always come from the primary environment. */
 export function useBots(): {
   readonly environmentId: EnvironmentId | null;
   readonly bots: ReadonlyArray<Bot>;
+  readonly folders: ReadonlyArray<BotFolder>;
   readonly shared: BotSharedMemory;
 } {
   const environmentId = usePrimaryEnvironmentId();
@@ -31,6 +33,7 @@ export function useBots(): {
   return {
     environmentId,
     bots: query.data?.bots ?? NO_BOTS,
+    folders: query.data?.folders ?? NO_FOLDERS,
     shared: query.data?.shared ?? NO_SHARED_MEMORY,
   };
 }
@@ -46,6 +49,26 @@ export function useDeleteBot(): (environmentId: EnvironmentId, bot: Bot) => Prom
     );
     if (confirmed !== true) return false;
     const result = await deleteBot({ environmentId, input: { id: bot.id } });
+    return result._tag === "Success";
+  };
+}
+
+/** Deletes a folder once the user confirms; its bots move to the top level. */
+export function useDeleteBotFolder(): (
+  environmentId: EnvironmentId,
+  folder: BotFolder,
+) => Promise<boolean> {
+  const gt = useGT();
+  const deleteFolder = useAtomCommand(serverEnvironment.deleteBotFolder, {
+    label: "bot folder delete",
+  });
+  return async (environmentId, folder) => {
+    const confirmed = await requestConfirmDialog(
+      gt`Delete the folder ${folder.name}? Its memory is deleted. Its bots move out of it and keep their own memory.`,
+      { variant: "destructive" },
+    );
+    if (confirmed !== true) return false;
+    const result = await deleteFolder({ environmentId, input: { id: folder.id } });
     return result._tag === "Success";
   };
 }

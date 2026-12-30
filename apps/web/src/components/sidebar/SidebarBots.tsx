@@ -4,19 +4,21 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   botCrewThreads,
   botOpenChatThreads,
-  moveBot,
-  sortBots,
+  moveInBotSidebar,
+  sortBotSidebar,
 } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { Bot } from "@t3tools/contracts/bot";
+import type { Bot, BotFolder } from "@t3tools/contracts/bot";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronRightIcon,
+  FolderIcon,
+  FolderPlusIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
   PlusIcon,
@@ -26,7 +28,8 @@ import { type MouseEvent as ReactMouseEvent, useState } from "react";
 
 import { BotAvatar } from "~/bots/BotAvatar";
 import { openBotDialog } from "~/bots/BotDialog";
-import { useBots, useDeleteBot } from "~/bots/useBots";
+import { openBotFolderDialog } from "~/bots/BotFolderDialog";
+import { useBots, useDeleteBot, useDeleteBotFolder } from "~/bots/useBots";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -61,6 +64,9 @@ import {
 } from "./SidebarThreadRow";
 
 const SECTION_COLLAPSED_KEY = "t3code:sidebar-bots-collapsed";
+const FOLDERS_COLLAPSED_KEY = "t3code:sidebar-bot-folders-collapsed";
+const CollapsedFolders = Schema.Array(Schema.String);
+const NO_COLLAPSED_FOLDERS: ReadonlyArray<string> = [];
 /** Chats and crew threads a bot shows before "Show more". */
 const VISIBLE_CREW = 3;
 
@@ -99,24 +105,39 @@ function BotThreadStatus(props: {
 /** The Bots section above the thread list: each bot's main thread with its crew under it. */
 export function SidebarBots() {
   const gt = useGT();
-  const { environmentId, bots } = useBots();
+  const { environmentId, bots, folders } = useBots();
   const threads = useQuietThreadShells();
   const sortOrder = useClientSettings((settings) => settings.sidebarBotSortOrder);
   const botOrder = useUiStateStore((state) => state.botOrder);
   const [collapsed, setCollapsed] = useLocalStorage(SECTION_COLLAPSED_KEY, false, Schema.Boolean);
+  const [collapsedFolders, setCollapsedFolders] = useLocalStorage(
+    FOLDERS_COLLAPSED_KEY,
+    NO_COLLAPSED_FOLDERS,
+    CollapsedFolders,
+  );
   if (environmentId === null) return null;
-  const sortedBots = sortBots(bots, environmentId, threads, sortOrder, botOrder);
-  // Moving a bot while sorted by recent starts a manual order from what the list shows.
-  const move = (botId: string, direction: -1 | 1) => {
-    useUiStateStore.getState().setBotOrder(
-      moveBot(
-        sortedBots.map((bot) => bot.id),
-        botId,
-        direction,
-      ),
-    );
+  const entries = sortBotSidebar(bots, folders, environmentId, threads, sortOrder, botOrder);
+  // Moving a row while sorted by recent starts a manual order from what the list shows.
+  const move = (id: string, direction: -1 | 1) => {
+    useUiStateStore.getState().setBotOrder(moveInBotSidebar(entries, id, direction));
     if (sortOrder !== "manual") void updateClientSettings({ sidebarBotSortOrder: "manual" });
   };
+  const toggleFolder = (folderId: string) =>
+    setCollapsedFolders((current) =>
+      current.includes(folderId) ? current.filter((id) => id !== folderId) : [...current, folderId],
+    );
+  const botRow = (bot: Bot, index: number, siblings: number) => (
+    <BotRow
+      key={bot.id}
+      bot={bot}
+      folders={folders}
+      environmentId={environmentId}
+      threads={threads}
+      canMoveUp={index > 0}
+      canMoveDown={index < siblings - 1}
+      onMove={(direction) => move(bot.id, direction)}
+    />
+  );
 
   return (
     <SidebarGroup>
@@ -140,6 +161,14 @@ export function SidebarBots() {
         </button>
         <button
           type="button"
+          aria-label={gt`New folder`}
+          onClick={() => openBotFolderDialog({ kind: "create", environmentId })}
+          className="flex size-6 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <FolderPlusIcon aria-hidden className="size-3.5" />
+        </button>
+        <button
+          type="button"
           aria-label={gt`New bot`}
           onClick={() => openBotDialog({ kind: "create", environmentId })}
           className="flex size-6 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
@@ -147,7 +176,7 @@ export function SidebarBots() {
           <PlusIcon aria-hidden className="size-3.5" />
         </button>
       </div>
-      {collapsed ? null : bots.length === 0 ? (
+      {collapsed ? null : bots.length === 0 && folders.length === 0 ? (
         <button
           type="button"
           onClick={() => openBotDialog({ kind: "create", environmentId })}
@@ -157,25 +186,155 @@ export function SidebarBots() {
         </button>
       ) : (
         <SidebarMenu>
-          {sortedBots.map((bot, index) => (
-            <BotRow
-              key={bot.id}
-              bot={bot}
-              environmentId={environmentId}
-              threads={threads}
-              canMoveUp={index > 0}
-              canMoveDown={index < sortedBots.length - 1}
-              onMove={(direction) => move(bot.id, direction)}
-            />
-          ))}
+          {entries.map((entry, index) =>
+            entry.kind === "bot" ? (
+              botRow(entry.bot, index, entries.length)
+            ) : (
+              <BotFolderRow
+                key={entry.folder.id}
+                folder={entry.folder}
+                count={entry.bots.length}
+                environmentId={environmentId}
+                collapsed={collapsedFolders.includes(entry.folder.id)}
+                onToggle={() => toggleFolder(entry.folder.id)}
+                canMoveUp={index > 0}
+                canMoveDown={index < entries.length - 1}
+                onMove={(direction) => move(entry.folder.id, direction)}
+              >
+                {entry.bots.map((bot, botIndex) => botRow(bot, botIndex, entry.bots.length))}
+              </BotFolderRow>
+            ),
+          )}
         </SidebarMenu>
       )}
     </SidebarGroup>
   );
 }
 
+/** A folder in the Bots section: a collapsible group of bots with its own memory. */
+function BotFolderRow(props: {
+  readonly folder: BotFolder;
+  readonly count: number;
+  readonly environmentId: EnvironmentId;
+  readonly collapsed: boolean;
+  readonly onToggle: () => void;
+  readonly canMoveUp: boolean;
+  readonly canMoveDown: boolean;
+  readonly onMove: (direction: -1 | 1) => void;
+  readonly children: React.ReactNode;
+}) {
+  const { folder, environmentId } = props;
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const deleteFolder = useDeleteBotFolder();
+  const openFolderMenu = (event: ReactMouseEvent) => {
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    const position = { x: event.clientX, y: event.clientY };
+    const source = contextMenuSourceOf(event);
+    const canOperate = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+    void (async () => {
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show(
+          [
+            { id: "rename", label: gt`Rename…`, icon: "pencil", disabled: !canOperate },
+            { id: "memory", label: gt`Edit memory…`, icon: "text-search" },
+            {
+              id: "move-up",
+              label: gt`Move up`,
+              icon: "arrow-up",
+              separatorBefore: true,
+              disabled: !props.canMoveUp,
+            },
+            {
+              id: "move-down",
+              label: gt`Move down`,
+              icon: "arrow-down",
+              disabled: !props.canMoveDown,
+            },
+            {
+              id: "delete",
+              label: gt`Delete folder…`,
+              icon: "trash",
+              destructive: true,
+              separatorBefore: true,
+              disabled: !canOperate,
+            },
+          ],
+          position,
+          source,
+        ),
+      );
+      if (clicked._tag === "Failure") return;
+      switch (clicked.value) {
+        case "rename":
+          openBotFolderDialog({ kind: "rename", environmentId, folder });
+          return;
+        case "memory":
+          if (isMobile) setOpenMobile(false);
+          void navigate({ to: "/bots", search: { folder: folder.id } });
+          return;
+        case "move-up":
+          props.onMove(-1);
+          return;
+        case "move-down":
+          props.onMove(1);
+          return;
+        case "delete":
+          await deleteFolder(environmentId, folder);
+          return;
+      }
+    })();
+  };
+
+  return (
+    <SidebarMenuItem>
+      <button
+        type="button"
+        aria-expanded={!props.collapsed}
+        onClick={props.onToggle}
+        onKeyDown={openContextMenuFromKeyboard}
+        onContextMenu={openFolderMenu}
+        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <span className="relative flex size-5 shrink-0 items-center justify-center text-sidebar-muted-foreground">
+          <FolderIcon aria-hidden className="size-4" />
+        </span>
+        <span
+          className="min-w-0 flex-1 truncate font-medium text-sidebar-foreground"
+          dir={textDirection(folder.name)}
+        >
+          {folder.name}
+        </span>
+        <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
+          {props.count}
+        </span>
+        <ChevronRightIcon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0 text-sidebar-muted-foreground transition-transform",
+            !props.collapsed && "rotate-90",
+          )}
+        />
+      </button>
+      {props.collapsed ? null : props.count === 0 ? (
+        <p className="ml-9 py-1 pr-2 text-xs text-sidebar-muted-foreground">
+          <T>Right-click a bot and choose Move to folder.</T>
+        </p>
+      ) : (
+        <div className="mt-1 ml-4.5 border-l border-sidebar-border pl-1">
+          <SidebarMenu>{props.children}</SidebarMenu>
+        </div>
+      )}
+    </SidebarMenuItem>
+  );
+}
+
 function BotRow(props: {
   readonly bot: Bot;
+  readonly folders: ReadonlyArray<BotFolder>;
   readonly environmentId: EnvironmentId;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly canMoveUp: boolean;
@@ -189,6 +348,7 @@ function BotRow(props: {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const deleteBot = useDeleteBot();
+  const updateBot = useAtomCommand(serverEnvironment.updateBot, { label: "bot move to folder" });
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) =>
       toastManager.add(
@@ -252,6 +412,36 @@ function BotRow(props: {
               disabled: workspaceRoot === undefined,
             },
             {
+              id: "move-to-folder",
+              label: gt`Move to folder`,
+              icon: "folder-tree",
+              disabled: !canOperate,
+              children: [
+                ...props.folders.map((folder) => ({
+                  id: `folder:${folder.id}`,
+                  label: folder.name,
+                  icon: "folder",
+                  checked: bot.folderId === folder.id,
+                })),
+                {
+                  id: "new-folder",
+                  label: gt`New folder…`,
+                  icon: "folder-plus",
+                  separatorBefore: props.folders.length > 0,
+                },
+                ...(bot.folderId === null
+                  ? []
+                  : [
+                      {
+                        id: "remove-from-folder",
+                        label: gt`Remove from folder`,
+                        icon: "ungroup",
+                        separatorBefore: true,
+                      },
+                    ]),
+              ],
+            },
+            {
               id: "move-up",
               label: gt`Move up`,
               icon: "arrow-up",
@@ -278,9 +468,21 @@ function BotRow(props: {
         ),
       );
       if (clicked._tag === "Failure") return;
+      const folder = props.folders.find((candidate) => `folder:${candidate.id}` === clicked.value);
+      if (folder !== undefined) {
+        if (folder.id !== bot.folderId)
+          await updateBot({ environmentId, input: { id: bot.id, folderId: folder.id } });
+        return;
+      }
       switch (clicked.value) {
         case "edit":
           openBotDialog({ kind: "edit", environmentId, bot });
+          return;
+        case "new-folder":
+          openBotFolderDialog({ kind: "create", environmentId, bot });
+          return;
+        case "remove-from-folder":
+          await updateBot({ environmentId, input: { id: bot.id, folderId: null } });
           return;
         case "copy-path":
           if (workspaceRoot !== undefined) {

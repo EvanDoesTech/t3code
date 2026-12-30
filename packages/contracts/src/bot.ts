@@ -5,13 +5,17 @@ import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 // A bot is a long-lived orchestrator thread with its own memory. The threads it spawns (its crew)
-// share a second memory. Bots live on the machine that runs them, so nothing here crosses links.
+// share a second memory. A bot may sit in one folder, whose memory every bot in it loads. Bots live
+// on the machine that runs them, so nothing here crosses links.
 
 export const BotId = TrimmedNonEmptyString.pipe(Schema.brand("BotId"));
 export type BotId = typeof BotId.Type;
 
 export const BotName = TrimmedNonEmptyString.check(Schema.isMaxLength(60));
 export type BotName = typeof BotName.Type;
+
+export const BotFolderId = TrimmedNonEmptyString.pipe(Schema.brand("BotFolderId"));
+export type BotFolderId = typeof BotFolderId.Type;
 
 /** A 96px image is about 10 KB as a data URL; the cap leaves room without bloating the list. */
 const BOT_ICON_MAX_DATA_URL_LENGTH = 150_000;
@@ -45,10 +49,11 @@ export type BotIcon = typeof BotIcon.Type;
 
 /**
  * `memory` is the bot's MEMORY.md, `crew` what every thread it spawns follows, and `topic` one of
- * its topic files (memory/<topic>.md), which hold the details MEMORY.md points to. `shared` is the
- * one memory every bot and its crew load, on this machine.
+ * its topic files (memory/<topic>.md), which hold the details MEMORY.md points to. `folder` is the
+ * memory of the bot's folder, which every bot in it and their crews load. `shared` is the one memory
+ * every bot and its crew load, on this machine.
  */
-export const BotMemoryFile = Schema.Literals(["memory", "crew", "topic", "shared"]);
+export const BotMemoryFile = Schema.Literals(["memory", "crew", "topic", "folder", "shared"]);
 export type BotMemoryFile = typeof BotMemoryFile.Type;
 
 /** Every turn of the bot or its crew carries this text, so it stays well under a context window. */
@@ -129,11 +134,22 @@ export const BotTidyUpStatus = Schema.Struct({
 });
 export type BotTidyUpStatus = typeof BotTidyUpStatus.Type;
 
+/** A group of bots in the sidebar, with a memory every bot in it loads. Folders do not nest. */
+export const BotFolder = Schema.Struct({
+  id: BotFolderId,
+  name: TrimmedNonEmptyString,
+  memory: Schema.String,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotFolder = typeof BotFolder.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
   icon: BotIcon,
   projectId: ProjectId,
+  folderId: Schema.NullOr(BotFolderId),
   /** The bot's one orchestrator thread. Its delegated children are the bot's crew. */
   mainThreadId: ThreadId,
   memory: Schema.String,
@@ -163,8 +179,10 @@ export type BotMemoryEditor = typeof BotMemoryEditor.Type;
 
 export const BotMemoryEdit = Schema.Struct({
   id: TrimmedNonEmptyString,
-  /** Absent for shared memory, which belongs to no one bot. */
+  /** Absent for shared and folder memory, which belong to no one bot. */
   botId: Schema.optional(BotId),
+  /** The folder, when `file` is `folder`. */
+  folderId: Schema.optional(BotFolderId),
   file: BotMemoryFile,
   /** The topic file, when `file` is `topic`. */
   topic: Schema.optional(BotTopicName),
@@ -187,6 +205,7 @@ export type BotSharedMemory = typeof BotSharedMemory.Type;
 
 export const BotListResult = Schema.Struct({
   bots: Schema.Array(Bot),
+  folders: Schema.Array(BotFolder),
   shared: BotSharedMemory,
 });
 export type BotListResult = typeof BotListResult.Type;
@@ -208,6 +227,8 @@ export const BotUpdateInput = Schema.Struct({
   icon: Schema.optionalKey(BotIcon),
   /** Moves the bot, its main thread and its open chats to this project. */
   projectId: Schema.optionalKey(ProjectId),
+  /** Puts the bot in this folder; null takes it out of its folder. */
+  folderId: Schema.optionalKey(Schema.NullOr(BotFolderId)),
   tidyUp: Schema.optionalKey(
     Schema.Struct({
       on: Schema.optionalKey(Schema.Boolean),
@@ -219,7 +240,7 @@ export const BotUpdateInput = Schema.Struct({
 export type BotUpdateInput = typeof BotUpdateInput.Type;
 
 export const BotSetMemoryInput = Schema.Struct({
-  /** With `file: "shared"`, the bot whose page saved it; the edit reaches every bot. */
+  /** With `file: "shared"` or `"folder"`, the bot whose page saved it; the edit reaches every bot that loads it. */
   id: BotId,
   file: BotMemoryFile,
   /** The topic file, when `file` is `topic`; saving empty text deletes it. */
@@ -242,6 +263,25 @@ export type BotDeleteResult = typeof BotDeleteResult.Type;
 
 export const BotHistoryResult = Schema.Struct({ edits: Schema.Array(BotMemoryEdit) });
 export type BotHistoryResult = typeof BotHistoryResult.Type;
+
+export const BotFolderCreateInput = Schema.Struct({ name: BotName });
+export type BotFolderCreateInput = typeof BotFolderCreateInput.Type;
+
+export const BotFolderUpdateInput = Schema.Struct({
+  id: BotFolderId,
+  name: Schema.optionalKey(BotName),
+  memory: Schema.optionalKey(BotMemoryText),
+});
+export type BotFolderUpdateInput = typeof BotFolderUpdateInput.Type;
+
+export const BotFolderIdInput = Schema.Struct({ id: BotFolderId });
+export type BotFolderIdInput = typeof BotFolderIdInput.Type;
+
+export const BotFolderResult = Schema.Struct({ folder: BotFolder });
+export type BotFolderResult = typeof BotFolderResult.Type;
+
+export const BotFolderDeleteResult = Schema.Struct({ id: BotFolderId });
+export type BotFolderDeleteResult = typeof BotFolderDeleteResult.Type;
 
 export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   message: Schema.String,

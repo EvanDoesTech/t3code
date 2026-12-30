@@ -4117,6 +4117,11 @@ const layerWsRpc = (
             ),
           [WS_METHODS.botsUndoTidyUp]: (input) =>
             bots.undoTidyUp(input.id).pipe(Effect.map((bot) => ({ bot }))),
+          [WS_METHODS.botsCreateFolder]: (input) =>
+            bots.createFolder(input.name).pipe(Effect.map((folder) => ({ folder }))),
+          [WS_METHODS.botsUpdateFolder]: (input) =>
+            bots.updateFolder(input).pipe(Effect.map((folder) => ({ folder }))),
+          [WS_METHODS.botsDeleteFolder]: (input) => bots.deleteFolder(input.id),
           [WS_METHODS.homeWidgetsDelete]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),

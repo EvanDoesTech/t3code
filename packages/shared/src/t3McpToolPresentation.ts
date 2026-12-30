@@ -467,6 +467,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   bot_create: tool(["Create", "Creating", "Created", "a bot"], "bot-create"),
   bot_update: tool(["Update", "Updating", "Updated", "a bot"], "bot-update"),
   bot_delete: tool(["Delete", "Deleting", "Deleted", "a bot"], "bot-delete"),
+  bot_folder: tool(["Manage", "Managing", "Managed", "a bot folder"], "bot-update"),
   t3_widget_delete: tool(
     ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
     "widget-delete",

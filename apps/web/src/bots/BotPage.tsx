@@ -5,6 +5,8 @@ import {
   BOT_MEMORY_MAX_LENGTH,
   BOT_TOPIC_NAME_PATTERN,
   type Bot,
+  type BotFolder,
+  type BotFolderId,
   type BotMemoryEdit,
   type BotMemoryFile,
   type BotSharedMemory,
@@ -16,6 +18,7 @@ import {
   BotIcon as BotGlyph,
   BrushCleaningIcon,
   FileTextIcon,
+  FolderIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
   PencilIcon,
@@ -60,19 +63,31 @@ import { textDirection } from "../textDirection";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { BotAvatar } from "./BotAvatar";
 import { openBotDialog } from "./BotDialog";
-import { useBots, useDeleteBot } from "./useBots";
+import { openBotFolderDialog } from "./BotFolderDialog";
+import { useBots, useDeleteBot, useDeleteBotFolder } from "./useBots";
 
 export interface BotsSearch {
   readonly bot?: string;
+  readonly folder?: string;
 }
 
-/** Every bot, or one bot's memory and settings when `?bot=` names it. */
+/**
+ * Every bot, or one bot's memory and settings when `?bot=` names it, or one folder's memory when
+ * `?folder=` does.
+ */
 export function BotPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as BotsSearch;
-  const { environmentId, bots, shared } = useBots();
+  const { environmentId, bots, folders, shared } = useBots();
+  const folder =
+    search.bot === undefined
+      ? (folders.find((candidate) => candidate.id === search.folder) ?? null)
+      : null;
   const bot = bots.find((candidate) => candidate.id === search.bot) ?? null;
+  const botFolder =
+    bot === null ? null : (folders.find((candidate) => candidate.id === bot.folderId) ?? null);
+  const current = bot ?? folder;
 
   return (
     <SidebarInset
@@ -82,8 +97,8 @@ export function BotPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`} className="flex-1">
-            <WorkspaceBreadcrumbItem current={bot === null}>
-              {bot === null ? (
+            <WorkspaceBreadcrumbItem current={current === null}>
+              {current === null ? (
                 <h1 className="truncate">
                   <T>Bots</T>
                 </h1>
@@ -99,14 +114,14 @@ export function BotPage() {
                 </button>
               )}
             </WorkspaceBreadcrumbItem>
-            {bot === null ? null : (
+            {current === null ? null : (
               <>
                 <WorkspaceBreadcrumbSeparator>
                   <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
                 </WorkspaceBreadcrumbSeparator>
                 <WorkspaceBreadcrumbItem current>
-                  <h1 className="truncate" dir={textDirection(bot.name)}>
-                    {bot.name}
+                  <h1 className="truncate" dir={textDirection(current.name)}>
+                    {current.name}
                   </h1>
                 </WorkspaceBreadcrumbItem>
               </>
@@ -129,10 +144,23 @@ export function BotPage() {
           )}
         </WorkspacePageHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {environmentId === null ? null : bot === null ? (
-            <BotList environmentId={environmentId} bots={bots} />
+          {environmentId === null ? null : bot !== null ? (
+            <BotDetail
+              key={bot.id}
+              environmentId={environmentId}
+              bot={bot}
+              folder={botFolder}
+              shared={shared}
+            />
+          ) : folder !== null ? (
+            <FolderDetail
+              key={folder.id}
+              environmentId={environmentId}
+              folder={folder}
+              bots={bots.filter((candidate) => candidate.folderId === folder.id)}
+            />
           ) : (
-            <BotDetail key={bot.id} environmentId={environmentId} bot={bot} shared={shared} />
+            <BotList environmentId={environmentId} bots={bots} folders={folders} />
           )}
         </div>
       </div>
@@ -140,7 +168,11 @@ export function BotPage() {
   );
 }
 
-function BotList(props: { readonly environmentId: EnvironmentId; readonly bots: readonly Bot[] }) {
+function BotList(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bots: readonly Bot[];
+  readonly folders: readonly BotFolder[];
+}) {
   const navigate = useNavigate();
   const projects = useProjects();
   if (props.bots.length === 0) {
@@ -174,6 +206,7 @@ function BotList(props: { readonly environmentId: EnvironmentId; readonly bots: 
             (candidate) =>
               candidate.environmentId === props.environmentId && candidate.id === bot.projectId,
           );
+          const folder = props.folders.find((candidate) => candidate.id === bot.folderId);
           return (
             <li key={bot.id}>
               <button
@@ -188,6 +221,7 @@ function BotList(props: { readonly environmentId: EnvironmentId; readonly bots: 
                   </span>
                   <span className="truncate text-xs text-muted-foreground">
                     {project?.title ?? bot.projectId}
+                    {folder === undefined ? null : ` · ${folder.name}`}
                   </span>
                 </span>
               </button>
@@ -199,12 +233,99 @@ function BotList(props: { readonly environmentId: EnvironmentId; readonly bots: 
   );
 }
 
+/** One folder: its memory, which every bot in it loads, and the bots in it. */
+function FolderDetail(props: {
+  readonly environmentId: EnvironmentId;
+  readonly folder: BotFolder;
+  readonly bots: readonly Bot[];
+}) {
+  const { environmentId, folder } = props;
+  const gt = useGT();
+  const navigate = useNavigate();
+  const deleteFolder = useDeleteBotFolder();
+  const remove = async () => {
+    if (await deleteFolder(environmentId, folder)) void navigate({ to: "/bots", search: {} });
+  };
+  return (
+    <WorkspacePageContainer width="wide">
+      <section className="flex flex-wrap items-center gap-4">
+        <span className="flex size-12 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+          <FolderIcon aria-hidden className="size-6" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-lg font-semibold" dir={textDirection(folder.name)}>
+            {folder.name}
+          </span>
+          <span className="truncate text-sm text-muted-foreground">
+            {gt`${plural({ count: props.bots.length }, { one: part`${{ count: props.bots.length }} bot`, other: part`${{ count: props.bots.length }} bots` })}`}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => openBotFolderDialog({ kind: "rename", environmentId, folder })}
+          >
+            <PencilIcon aria-hidden />
+            <T>Rename</T>
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`Delete folder`}
+            onClick={() => void remove()}
+          >
+            <Trash2Icon aria-hidden />
+          </Button>
+        </div>
+      </section>
+      <MemoryEditor
+        environmentId={environmentId}
+        folderId={folder.id}
+        file="folder"
+        saved={folder.memory}
+        title={gt`Folder memory`}
+        description={gt`Every bot in this folder and its crew load this. A bot's own memory wins where they disagree; this wins over shared memory.`}
+        placeholder={gt`Rules for the bots in this folder. For example: these bots work on the docs site.`}
+      />
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-semibold">
+          <T>Bots in this folder</T>
+        </h2>
+        {props.bots.length === 0 ? (
+          <p className="rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
+            <T>No bots yet. Right-click a bot in the sidebar and choose Move to folder.</T>
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y rounded-lg border">
+            {props.bots.map((bot) => (
+              <li key={bot.id}>
+                <button
+                  type="button"
+                  onClick={() => void navigate({ to: "/bots", search: { bot: bot.id } })}
+                  className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-sm hover:bg-accent"
+                >
+                  <BotAvatar bot={bot} />
+                  <span className="flex-1 truncate" dir={textDirection(bot.name)}>
+                    {bot.name}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </WorkspacePageContainer>
+  );
+}
+
 function BotDetail(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
+  readonly folder: BotFolder | null;
   readonly shared: BotSharedMemory;
 }) {
-  const { bot, environmentId, shared } = props;
+  const { bot, environmentId, folder, shared } = props;
   const gt = useGT();
   const navigate = useNavigate();
   const projects = useProjects();
@@ -257,6 +378,19 @@ function BotDetail(props: {
           </span>
           <span className="truncate text-sm text-muted-foreground">
             {project?.title ?? bot.projectId}
+            {folder === null ? null : (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  onClick={() => void navigate({ to: "/bots", search: { folder: folder.id } })}
+                  className="cursor-pointer rounded-sm hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  dir={textDirection(folder.name)}
+                >
+                  {folder.name}
+                </button>
+              </>
+            )}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -298,6 +432,34 @@ function BotDetail(props: {
 
       <TidyUpCard environmentId={environmentId} bot={bot} />
 
+      <section className="flex flex-col gap-2 rounded-lg border border-dashed p-4">
+        <MemoryEditor
+          environmentId={environmentId}
+          bot={bot}
+          file="shared"
+          saved={shared.text}
+          title={gt`Shared memory (all bots)`}
+          description={gt`Every bot and its crew load this, bots you create later too, so saving changes it for all of them. Folder memory and a bot's own memory win where they disagree.`}
+          placeholder={gt`Rules every bot should follow. For example: write commit messages in plain English.`}
+          compact
+        />
+      </section>
+
+      {folder === null ? null : (
+        <section className="flex flex-col gap-2 rounded-lg border border-dashed p-4">
+          <MemoryEditor
+            environmentId={environmentId}
+            folderId={folder.id}
+            file="folder"
+            saved={folder.memory}
+            title={gt`Folder memory (${folder.name})`}
+            description={gt`Every bot in the folder ${folder.name} and its crew load this, so saving changes it for all of them. It wins over shared memory; a bot's own memory wins over it.`}
+            placeholder={gt`Rules for the bots in this folder. For example: these bots work on the docs site.`}
+            compact
+          />
+        </section>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-2">
         <MemoryEditor
           environmentId={environmentId}
@@ -319,22 +481,13 @@ function BotDetail(props: {
         />
       </div>
 
-      <section className="flex flex-col gap-2 rounded-lg border border-dashed p-4">
-        <MemoryEditor
-          environmentId={environmentId}
-          bot={bot}
-          file="shared"
-          saved={shared.text}
-          title={gt`Shared memory (all bots)`}
-          description={gt`Every bot and its crew load this, bots you create later too, so saving changes it for all of them. A bot's own memory wins where they disagree.`}
-          placeholder={gt`Rules every bot should follow. For example: write commit messages in plain English.`}
-          compact
-        />
-      </section>
-
       <TopicFiles environmentId={environmentId} bot={bot} />
       <BotChats environmentId={environmentId} bot={bot} onOpen={openThread} />
-      <MemoryHistory environmentId={environmentId} bot={bot} sharedUpdatedAt={shared.updatedAt} />
+      <MemoryHistory
+        environmentId={environmentId}
+        bot={bot}
+        changedAt={`${bot.updatedAt} ${shared.updatedAt ?? ""} ${folder?.updatedAt ?? ""}`}
+      />
     </WorkspacePageContainer>
   );
 }
@@ -531,7 +684,9 @@ function TidyUpCard(props: { readonly environmentId: EnvironmentId; readonly bot
 
 function MemoryEditor(props: {
   readonly environmentId: EnvironmentId;
-  readonly bot: Bot;
+  /** Whose memory: a bot's, or with `file: "folder"`, a folder's. */
+  readonly bot?: Bot;
+  readonly folderId?: BotFolderId;
   readonly file: BotMemoryFile;
   readonly topic?: string;
   readonly saved: string;
@@ -547,6 +702,9 @@ function MemoryEditor(props: {
   const [base, setBase] = useState(saved);
   const [saving, setSaving] = useState(false);
   const setMemory = useAtomCommand(serverEnvironment.setBotMemory, { label: "bot memory save" });
+  const updateFolder = useAtomCommand(serverEnvironment.updateBotFolder, {
+    label: "bot folder memory save",
+  });
   // A bot edit while this is open replaces the text, unless the user has typed since.
   if (saved !== base) {
     setBase(saved);
@@ -559,16 +717,25 @@ function MemoryEditor(props: {
 
   const save = async () => {
     setSaving(true);
-    const result = await setMemory({
-      environmentId: props.environmentId,
-      input: {
-        id: props.bot.id,
-        file: props.file,
-        text: draft,
-        ...(props.topic === undefined ? {} : { topic: props.topic }),
-      },
-    });
+    const result =
+      props.folderId !== undefined
+        ? await updateFolder({
+            environmentId: props.environmentId,
+            input: { id: props.folderId, memory: draft },
+          })
+        : props.bot !== undefined
+          ? await setMemory({
+              environmentId: props.environmentId,
+              input: {
+                id: props.bot.id,
+                file: props.file,
+                text: draft,
+                ...(props.topic === undefined ? {} : { topic: props.topic }),
+              },
+            })
+          : null;
     setSaving(false);
+    if (result === null) return;
     if (result._tag === "Success") props.onSaved?.();
   };
 
@@ -854,7 +1021,8 @@ function BotChats(props: {
 function MemoryHistory(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
-  readonly sharedUpdatedAt: string | null;
+  /** Changes whenever any memory the bot loads changes. */
+  readonly changedAt: string;
 }) {
   const gt = useGT();
   const query = useEnvironmentQuery(
@@ -865,8 +1033,8 @@ function MemoryHistory(props: {
     useMessages(),
   );
   const refreshHistory = useEffectEvent(() => query.refresh());
-  const changedAt = `${props.bot.updatedAt} ${props.sharedUpdatedAt ?? ""}`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- memory edits from agents arrive only as a new bot or shared memory `updatedAt`, so the history is read again then
+  const changedAt = props.changedAt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- memory edits from agents arrive only as a new bot, folder or shared memory `updatedAt`, so the history is read again then
   useEffect(() => {
     if (changedAt) refreshHistory();
   }, [changedAt]);
@@ -905,7 +1073,9 @@ function MemoryHistory(props: {
                     ? gt`Crew memory`
                     : edit.file === "shared"
                       ? gt`Shared memory (all bots)`
-                      : topicPath(edit.topic ?? "")}
+                      : edit.file === "folder"
+                        ? gt`Folder memory`
+                        : topicPath(edit.topic ?? "")}
                 <span className="text-muted-foreground"> · {editorLabel(edit)}</span>
               </span>
               <span className="shrink-0 text-xs text-muted-foreground">

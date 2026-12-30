@@ -500,6 +500,11 @@ import {
 import {
   BotCreateInput,
   BotDeleteResult,
+  BotFolderCreateInput,
+  BotFolderDeleteResult,
+  BotFolderIdInput,
+  BotFolderResult,
+  BotFolderUpdateInput,
   BotError,
   BotHistoryResult,
   BotIdInput,
@@ -750,6 +755,9 @@ export const WS_METHODS = {
   botsNewMainThread: "bots.newMainThread",
   botsTidyNow: "bots.tidyNow",
   botsUndoTidyUp: "bots.undoTidyUp",
+  botsCreateFolder: "bots.createFolder",
+  botsUpdateFolder: "bots.updateFolder",
+  botsDeleteFolder: "bots.deleteFolder",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2837,6 +2845,24 @@ const WsBotsUndoTidyUpRpc = Rpc.make(WS_METHODS.botsUndoTidyUp, {
   error: botRpcError,
 });
 
+const WsBotsCreateFolderRpc = Rpc.make(WS_METHODS.botsCreateFolder, {
+  payload: BotFolderCreateInput,
+  success: BotFolderResult,
+  error: botRpcError,
+});
+
+const WsBotsUpdateFolderRpc = Rpc.make(WS_METHODS.botsUpdateFolder, {
+  payload: BotFolderUpdateInput,
+  success: BotFolderResult,
+  error: botRpcError,
+});
+
+const WsBotsDeleteFolderRpc = Rpc.make(WS_METHODS.botsDeleteFolder, {
+  payload: BotFolderIdInput,
+  success: BotFolderDeleteResult,
+  error: botRpcError,
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -3014,6 +3040,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsNewMainThreadRpc,
   WsBotsTidyNowRpc,
   WsBotsUndoTidyUpRpc,
+  WsBotsCreateFolderRpc,
+  WsBotsUpdateFolderRpc,
+  WsBotsDeleteFolderRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
