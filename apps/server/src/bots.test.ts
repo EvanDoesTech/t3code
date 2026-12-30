@@ -83,7 +83,7 @@ describe("botTurnContext", () => {
   };
   const inFolder: Bot = { ...bot, folderId: folder.id };
 
-  it("loads shared, then folder, then the bot's own memory, and says the narrower wins", () => {
+  it("loads shared, then folder, then the bot's own memory, and keeps folder memory out of crew threads", () => {
     const main = botTurnContext(inFolder, "main", shared, folder).text;
     const at = (heading: string) => main.indexOf(heading);
     expect(at("## Shared memory (all bots)")).toBeGreaterThan(-1);
@@ -92,11 +92,11 @@ describe("botTurnContext", () => {
     expect(main).toContain("Link every page from the index.");
     expect(main).toContain("your own memory over folder memory over shared memory");
 
-    const crew = botTurnContext(inFolder, "crew", shared, folder).text;
-    expect(crew.indexOf('## Folder memory (folder "Docs")')).toBeLessThan(
-      crew.indexOf("## Crew memory (CREW.md)"),
-    );
-    expect(crew).toContain("crew memory over folder memory over shared memory");
+    const crew = botTurnContext(inFolder, "crew", shared, folder);
+    expect(crew.text).not.toContain("Folder memory");
+    expect(crew.text).not.toContain("Link every page from the index.");
+    expect(crew.text).toContain("crew memory over shared memory");
+    expect(crew.updatedAt).toBe(shared.updatedAt);
 
     expect(botTurnContext(inFolder, "main", shared, folder).updatedAt).toBe(folder.updatedAt);
   });

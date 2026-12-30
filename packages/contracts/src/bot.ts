@@ -50,8 +50,8 @@ export type BotIcon = typeof BotIcon.Type;
 /**
  * `memory` is the bot's MEMORY.md, `crew` what every thread it spawns follows, and `topic` one of
  * its topic files (memory/<topic>.md), which hold the details MEMORY.md points to. `folder` is the
- * memory of the bot's folder, which every bot in it and their crews load. `shared` is the one memory
- * every bot and its crew load, on this machine.
+ * memory of the bot's folder, which every bot in it loads but not their crews. `shared` is the one
+ * memory every bot and its crew load, on this machine.
  */
 export const BotMemoryFile = Schema.Literals(["memory", "crew", "topic", "folder", "shared"]);
 export type BotMemoryFile = typeof BotMemoryFile.Type;

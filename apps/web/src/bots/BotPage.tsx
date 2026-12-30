@@ -285,7 +285,7 @@ function FolderDetail(props: {
         file="folder"
         saved={folder.memory}
         title={gt`Folder memory`}
-        description={gt`Every bot in this folder and its crew load this. A bot's own memory wins where they disagree; this wins over shared memory.`}
+        description={gt`Every bot in this folder loads this. Their crew threads don't. A bot's own memory wins where they disagree; this wins over shared memory.`}
         placeholder={gt`Rules for the bots in this folder. For example: these bots work on the docs site.`}
       />
       <section className="flex flex-col gap-2">
@@ -453,7 +453,7 @@ function BotDetail(props: {
             file="folder"
             saved={folder.memory}
             title={gt`Folder memory (${folder.name})`}
-            description={gt`Every bot in the folder ${folder.name} and its crew load this, so saving changes it for all of them. It wins over shared memory; a bot's own memory wins over it.`}
+            description={gt`Every bot in the folder ${folder.name} loads this, so saving changes it for all of them. Their crew threads don't load it. It wins over shared memory; a bot's own memory wins over it.`}
             placeholder={gt`Rules for the bots in this folder. For example: these bots work on the docs site.`}
             compact
           />
