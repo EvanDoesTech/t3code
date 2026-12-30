@@ -240,6 +240,129 @@ export function moveInBotSidebar(
   });
 }
 
+/** A row the Bots section lists: a folder, or a bot with the folder it shows in. */
+export type BotSidebarRow =
+  | { readonly kind: "folder"; readonly id: string }
+  | { readonly kind: "bot"; readonly id: string; readonly folderId: string | null };
+
+/** The rows the Bots section lists, top to bottom. Bots in a collapsed folder are left out. */
+export function botSidebarRows(
+  entries: ReadonlyArray<BotSidebarEntry<Pick<Bot, "id">, Pick<BotFolder, "id">>>,
+  collapsed: (folderId: string) => boolean,
+): ReadonlyArray<BotSidebarRow> {
+  return entries.flatMap((entry): ReadonlyArray<BotSidebarRow> => {
+    if (entry.kind === "bot") return [{ kind: "bot", id: entry.bot.id, folderId: null }];
+    const folderId = entry.folder.id;
+    return [
+      { kind: "folder", id: folderId },
+      ...(collapsed(folderId)
+        ? []
+        : entry.bots.map((bot) => ({ kind: "bot" as const, id: bot.id, folderId }))),
+    ];
+  });
+}
+
+const inFolder = (row: BotSidebarRow | undefined, folderId: string) =>
+  row?.kind === "bot" && row.folderId === folderId;
+
+/**
+ * The row a dragged folder sorts against while over `overId`. Folders never go inside folders, so
+ * over another folder or its bots it takes that whole folder's place: its heading when moving up,
+ * its last listed row when moving down.
+ */
+export function botSidebarFolderDragTarget(
+  rows: ReadonlyArray<BotSidebarRow>,
+  activeId: string,
+  overId: string,
+): string {
+  const activeIndex = rows.findIndex((row) => row.id === activeId);
+  const overIndex = rows.findIndex((row) => row.id === overId);
+  const over = rows[overIndex];
+  if (over === undefined) return overId;
+  const host = over.kind === "folder" ? over.id : over.folderId;
+  if (host === null || host === activeId) return overId;
+  if (overIndex < activeIndex) return host;
+  let last = rows.findIndex((row) => row.id === host);
+  while (inFolder(rows[last + 1], host)) last += 1;
+  return rows[last]!.id;
+}
+
+/**
+ * The saved order and the bot's folder after dropping `activeId` on a row, or `into` a folder (at
+ * its end). A bot under a folder's heading or between its bots joins it; below its last bot, it
+ * stays only if it was already in. Null when the drop changes nothing.
+ */
+export function dropInBotSidebar(
+  entries: ReadonlyArray<BotSidebarEntry<Pick<Bot, "id">, Pick<BotFolder, "id">>>,
+  rows: ReadonlyArray<BotSidebarRow>,
+  activeId: string,
+  over: { readonly id: string; readonly into: boolean },
+): { readonly order: ReadonlyArray<string>; readonly folderId: string | null } | null {
+  const activeIndex = rows.findIndex((row) => row.id === activeId);
+  const active = rows[activeIndex];
+  if (active === undefined) return null;
+  const own = active.kind === "bot" ? active.folderId : null;
+  const top: string[] = [];
+  const members = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (entry.kind === "bot") {
+      if (entry.bot.id !== activeId) top.push(entry.bot.id);
+      continue;
+    }
+    if (entry.folder.id !== activeId) top.push(entry.folder.id);
+    members.set(
+      entry.folder.id,
+      entry.bots.map((bot) => bot.id).filter((id) => id !== activeId),
+    );
+  }
+  const flatten = (order: ReadonlyArray<string>) =>
+    order.flatMap((id) => [id, ...(members.get(id) ?? [])]);
+  const before = flatten(
+    entries.map((entry) => (entry.kind === "bot" ? entry.bot.id : entry.folder.id)),
+  );
+
+  let folderId: string | null;
+  if (over.into) {
+    if (active.kind !== "bot" || !members.has(over.id)) return null;
+    folderId = over.id;
+    members.get(folderId)!.push(activeId);
+  } else {
+    const overId =
+      active.kind === "folder" ? botSidebarFolderDragTarget(rows, activeId, over.id) : over.id;
+    const overIndex = rows.findIndex((row) => row.id === overId);
+    if (overIndex === -1) return null;
+    const moved = rows.filter((row) => row.id !== activeId);
+    moved.splice(overIndex, 0, active);
+    const prior = moved[overIndex - 1];
+    const next = moved[overIndex + 1];
+    folderId =
+      active.kind === "folder" || overIndex === activeIndex
+        ? own
+        : prior?.kind === "folder"
+          ? prior.id
+          : prior?.kind === "bot" &&
+              prior.folderId !== null &&
+              (inFolder(next, prior.folderId) || prior.folderId === own)
+            ? prior.folderId
+            : null;
+    const later = moved.slice(overIndex + 1);
+    if (folderId === null) {
+      const nextTop = later.find((row) => row.kind === "folder" || row.folderId === null);
+      const at = nextTop === undefined ? -1 : top.indexOf(nextTop.id);
+      top.splice(at === -1 ? top.length : at, 0, activeId);
+    } else {
+      const list = members.get(folderId)!;
+      const nextMember = later.find((row) => inFolder(row, folderId!));
+      const at = nextMember === undefined ? -1 : list.indexOf(nextMember.id);
+      // Right under a collapsed folder's heading, the bot goes first among the bots it hides.
+      list.splice(at !== -1 ? at : prior?.kind === "folder" ? 0 : list.length, 0, activeId);
+    }
+  }
+  const order = flatten(top);
+  if (folderId === own && order.every((id, index) => id === before[index])) return null;
+  return { order, folderId };
+}
+
 /** The bot ids in `order` with `botId` moved one place up (-1) or down (1). */
 export function moveBot(
   order: ReadonlyArray<string>,

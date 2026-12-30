@@ -6,6 +6,8 @@ import {
   botCrewThreads,
   botMainThreadIds,
   botOpenChatThreads,
+  botSidebarRows,
+  dropInBotSidebar,
   moveBot,
   moveInBotSidebar,
   sortBotSidebar,
@@ -220,6 +222,39 @@ describe("sortBots", () => {
       expect(
         shape(sortBotSidebar(foldered, folders, environmentId, threads, "manual", folderMoved)),
       ).toEqual([["work", "old", "replied"], "quiet", "crewed", ["empty"]]);
+    });
+
+    it("drops a dragged bot into or out of a folder, and a folder only between folders", () => {
+      const entries = sortBotSidebar(foldered, folders, environmentId, threads, "manual", [
+        "quiet",
+        "work",
+        "old",
+        "replied",
+      ]);
+      const rows = botSidebarRows(entries, () => false);
+      const drop = (activeId: string, overId: string, into = false) =>
+        dropInBotSidebar(entries, rows, activeId, { id: overId, into });
+      // Between a folder's bots: joins it.
+      expect(drop("quiet", "old")).toEqual({
+        order: ["work", "old", "quiet", "replied", "crewed", "empty"],
+        folderId: "work",
+      });
+      // Below its folder's last bot: stays in. Past the next top-level row: leaves it.
+      expect(drop("old", "replied")?.folderId).toBe("work");
+      expect(drop("replied", "crewed")).toEqual({
+        order: ["quiet", "work", "old", "crewed", "replied", "empty"],
+        folderId: null,
+      });
+      expect(drop("quiet", "empty", true)).toEqual({
+        order: ["work", "old", "replied", "crewed", "empty", "quiet"],
+        folderId: "empty",
+      });
+      // Over another folder's bot, a folder takes that folder's place instead.
+      expect(drop("empty", "old")).toEqual({
+        order: ["quiet", "empty", "work", "old", "replied", "crewed"],
+        folderId: null,
+      });
+      expect(drop("crewed", "crewed")).toBeNull();
     });
   });
 });
