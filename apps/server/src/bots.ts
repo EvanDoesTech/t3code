@@ -376,7 +376,7 @@ export const botTurnContext = (
           section("Your memory (MEMORY.md)", memoryForTurn(bot.memory)),
           section("Crew memory (CREW.md)", bot.crewMemory),
           ...MEMORY_RULES.map((rule) => `- ${rule}`),
-          "- `bot_list` shows the other bots. You may edit their memory with `bot_memory_edit` or message them with `bot_send`.",
+          "- `bot_list` shows the other bots. You may edit their memory with `bot_memory_edit` or message them with `bot_send`. When your owner asks, `bot_create` makes a new bot, `bot_update` renames one, recolors it or moves it to another project, and `bot_delete` removes one.",
         ].join("\n\n"),
 });
 
@@ -674,6 +674,7 @@ const make = Effect.gen(function* () {
     yield* sql`
       UPDATE bots
       SET name = ${input.name ?? bot.name}, icon_json = ${iconJson},
+        project_id = ${input.projectId ?? bot.projectId},
         tidy_up_json = COALESCE(${scheduleJson}, tidy_up_json), updated_at = ${now}
       WHERE bot_id = ${input.id}
     `.pipe(Effect.mapError((cause) => fail("Could not save the bot.", { cause, botId: input.id })));

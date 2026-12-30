@@ -991,6 +991,9 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "widget-delete":
     case "bot-memory-edit":
     case "bot-send":
+    case "bot-create":
+    case "bot-update":
+    case "bot-delete":
     case "mcp-server-update":
     case "mcp-server-remove":
     case "attachment-prepare":

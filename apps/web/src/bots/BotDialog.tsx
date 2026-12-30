@@ -1,6 +1,5 @@
-import { BOT_COLORS } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { Bot, BotIcon } from "@t3tools/contracts/bot";
+import { BOT_COLORS, type Bot, type BotIcon } from "@t3tools/contracts/bot";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { BotIcon as BotGlyph, ImageUpIcon } from "lucide-react";
@@ -115,7 +114,12 @@ function BotDialog({ request, close }: { request: Request; close: () => void }) 
     if (editing !== null) {
       const result = await updateBot({
         environmentId: request.environmentId,
-        input: { id: editing.id, name: trimmedName, icon },
+        input: {
+          id: editing.id,
+          name: trimmedName,
+          icon,
+          ...(projectId === editing.projectId ? {} : { projectId }),
+        },
       });
       setBusy(false);
       if (result._tag === "Success") close();
@@ -185,7 +189,7 @@ function BotDialog({ request, close }: { request: Request; close: () => void }) 
                   its crew memory.
                 </T>
               ) : (
-                <T>Change the bot's name and icon.</T>
+                <T>Change the bot's name, icon and project.</T>
               )}
             </DialogDescription>
           </DialogHeader>
@@ -242,34 +246,40 @@ function BotDialog({ request, close }: { request: Request; close: () => void }) 
                   />
                 </div>
               </div>
-              {editing === null ? (
-                <div className="flex flex-col gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    <T>Project</T>
-                  </span>
-                  <Select
-                    value={projectId ?? ""}
-                    onValueChange={(value) => {
-                      if (value !== null) setProjectId(value as ProjectId);
-                    }}
-                  >
-                    <SelectTrigger aria-label={gt`Project`}>
-                      <SelectValue
-                        dir={selectedProject ? textDirection(selectedProject.title) : undefined}
-                      >
-                        {selectedProject?.title ?? gt`Choose a project`}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {projects.map((project) => (
-                        <SelectItem key={project.id} value={project.id} label={project.title}>
-                          <span dir={textDirection(project.title)}>{project.title}</span>
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-              ) : null}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  <T>Project</T>
+                </span>
+                <Select
+                  value={projectId ?? ""}
+                  onValueChange={(value) => {
+                    if (value !== null) setProjectId(value as ProjectId);
+                  }}
+                >
+                  <SelectTrigger aria-label={gt`Project`}>
+                    <SelectValue
+                      dir={selectedProject ? textDirection(selectedProject.title) : undefined}
+                    >
+                      {selectedProject?.title ?? gt`Choose a project`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id} label={project.title}>
+                        <span dir={textDirection(project.title)}>{project.title}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                {editing !== null && projectId !== editing.projectId ? (
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Its main thread and open chats move to this project's folder. A thread that is
+                      working moves when its turn ends.
+                    </T>
+                  </p>
+                ) : null}
+              </div>
             </div>
           </DialogPanel>
           <DialogFooter>

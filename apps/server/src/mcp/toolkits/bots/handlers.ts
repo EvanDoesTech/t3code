@@ -1,4 +1,4 @@
-import type { BotId, BotMemoryEditor } from "@t3tools/contracts/bot";
+import { BOT_COLORS, type BotId, type BotMemoryEditor } from "@t3tools/contracts/bot";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as BotActions from "../../../botActions.ts";
@@ -35,6 +35,13 @@ const resolveBot = Effect.fn("BotTools.resolveBot")(function* (botId: BotId | un
   return own.bot;
 });
 
+/** A color for a new bot, the same one each time for the same name. */
+const colorFor = (name: string) => {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return BOT_COLORS[hash % BOT_COLORS.length] ?? BOT_COLORS[0];
+};
+
 export const layer = McpToolAccess.toLayer(BotToolkit, {
   bot_list: McpToolAccess.reads(() =>
     Effect.gen(function* () {
@@ -51,6 +58,75 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
         })),
       };
     }),
+  ),
+  bot_create: McpToolAccess.startsThreads(
+    () => ({}),
+    ({ name, projectId, color }, modes) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.thread === undefined)
+          return yield* failure("Create a bot from a thread, or with New bot in the app.");
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const { thread } = yield* threads
+          .getThreadRecords(scope.thread.threadId, [])
+          .pipe(Effect.mapError(() => failure("Could not read the calling thread.")));
+        const bot = yield* BotActions.createBot({
+          name,
+          icon: { kind: "color", color: color ?? colorFor(name) },
+          projectId: projectId ?? thread.projectId,
+          modelSelection: thread.modelSelection,
+          runtimeMode: modes.runtimeMode,
+          interactionMode: "default",
+        }).pipe(Effect.mapError(toFailure));
+        return {
+          bot: {
+            id: bot.id,
+            name: bot.name,
+            projectId: bot.projectId,
+            mainThreadId: bot.mainThreadId,
+            you: false,
+          },
+        };
+      }),
+    linkedCallers,
+  ),
+  bot_update: McpToolAccess.writes(
+    ({ botId, name, color, projectId }) =>
+      Effect.gen(function* () {
+        const target = yield* resolveBot(botId);
+        const own = yield* callerBot;
+        if (name === undefined && color === undefined && projectId === undefined)
+          return yield* failure("Pass `name`, `color` or `projectId`.");
+        const { bot, moves } = yield* BotActions.updateBot({
+          id: target.id,
+          ...(name === undefined ? {} : { name }),
+          ...(color === undefined ? {} : { icon: { kind: "color" as const, color } }),
+          ...(projectId === undefined ? {} : { projectId }),
+        }).pipe(Effect.mapError(toFailure));
+        return {
+          bot: {
+            id: bot.id,
+            name: bot.name,
+            projectId: bot.projectId,
+            mainThreadId: bot.mainThreadId,
+            you: own?.bot.id === bot.id,
+          },
+          moved: moves.moved,
+          movesAfterTurn: moves.afterTurn,
+          stayed: moves.stayed,
+        };
+      }),
+    { linkedCallers },
+  ),
+  bot_delete: McpToolAccess.writes(
+    ({ botId }) =>
+      Effect.gen(function* () {
+        const bots = yield* Bots.BotService;
+        const bot = yield* bots.get(botId).pipe(Effect.mapError(toFailure));
+        yield* bots.delete(bot.id).pipe(Effect.mapError(toFailure));
+        return { id: bot.id, name: bot.name };
+      }),
+    { linkedCallers },
   ),
   bot_memory_read: McpToolAccess.reads(({ botId, topic }) =>
     Effect.gen(function* () {

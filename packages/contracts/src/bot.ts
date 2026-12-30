@@ -16,6 +16,18 @@ export type BotName = typeof BotName.Type;
 /** A 96px image is about 10 KB as a data URL; the cap leaves room without bloating the list. */
 const BOT_ICON_MAX_DATA_URL_LENGTH = 150_000;
 
+/** Bot colors offered when no image is uploaded. */
+export const BOT_COLORS = [
+  "#6366f1",
+  "#0ea5e9",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#ec4899",
+  "#8b5cf6",
+  "#64748b",
+] as const;
+
 export const BotIcon = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("color"),
@@ -194,6 +206,8 @@ export const BotUpdateInput = Schema.Struct({
   id: BotId,
   name: Schema.optionalKey(BotName),
   icon: Schema.optionalKey(BotIcon),
+  /** Moves the bot, its main thread and its open chats to this project. */
+  projectId: Schema.optionalKey(ProjectId),
   tidyUp: Schema.optionalKey(
     Schema.Struct({
       on: Schema.optionalKey(Schema.Boolean),

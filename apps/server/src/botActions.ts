@@ -1,4 +1,4 @@
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BotError,
   type Bot,
@@ -14,12 +14,15 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import { BotService } from "./bots.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
+import * as ProjectService from "./project/ProjectService.ts";
 
 // Bot actions that touch threads. They sit outside BotService because the provider runtime reads
 // BotService for turn context, and BotService depending on thread management would form a cycle.
@@ -107,14 +110,146 @@ const renameMainThread = Effect.fn("botActions.renameMainThread")(function* (bot
     .pipe(Effect.mapError(toBotError("Could not rename the bot's thread.", bot.id)));
 });
 
-/** Saves the bot's name, icon or settings, renaming its main thread with it. */
+/**
+ * Where a bot thread is after a move: there now, still working (it moves when its turn ends), or
+ * kept where it is because it is archived, a side chat or a subagent.
+ */
+type BotThreadMove = "moved" | "already" | "afterTurn" | "stays";
+
+/** Moves one of the bot's threads to the root folder of `projectId`, unless it is busy. */
+const moveBotThread = Effect.fn("botActions.moveBotThread")(function* (
+  threadId: ThreadId,
+  projectId: ProjectId,
+) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const records = yield* threads.getThreadRecords(
+    threadId,
+    ["runs", "runtimeRequests"],
+    Orchestrator.UNFINISHED_WORK_RECORD_FILTER,
+  );
+  const { thread } = records;
+  if (thread.projectId === projectId) return "already" satisfies BotThreadMove;
+  if (
+    thread.archivedAt !== null ||
+    thread.lineage.sideChat ||
+    thread.lineage.relationshipToParent === "subagent"
+  )
+    return "stays" satisfies BotThreadMove;
+  if ((yield* threads.getWorkspaceMoveBlocker(records)) !== null)
+    return "afterTurn" satisfies BotThreadMove;
+  yield* threads.dispatch({
+    type: "thread.workspace.move",
+    commandId: CommandId.make(`bot-move:${threadId}:${yield* newId}`),
+    threadId,
+    projectId,
+    worktreePath: null,
+    expectedProjectId: thread.projectId,
+    expectedWorktreePath: thread.worktreePath,
+  });
+  return "moved" satisfies BotThreadMove;
+});
+
+const moveError = (message: string, botId: BotId) => (cause: unknown) =>
+  new BotError({
+    message: userFacingDispatchErrorMessage(cause) ?? message,
+    cause,
+    botId,
+  });
+
+/** What a project change did to the bot's threads. */
+export interface BotMoveResult {
+  readonly moved: ReadonlyArray<ThreadId>;
+  /** Still working; each moves when its current turn ends. */
+  readonly afterTurn: ReadonlyArray<ThreadId>;
+  /** Archived, side chats or threads that failed to move; they keep their project. */
+  readonly stayed: ReadonlyArray<ThreadId>;
+}
+
+/**
+ * Saves the bot's name, icon, project or settings. A new name renames its main thread; a new
+ * project moves its main thread and open chats there, each busy one once its turn ends.
+ */
 export const updateBot = Effect.fn("botActions.updateBot")(function* (input: BotUpdateInput) {
   const bots = yield* BotService;
   const before = yield* bots.get(input.id);
+  const projectId =
+    input.projectId !== undefined && input.projectId !== before.projectId
+      ? input.projectId
+      : undefined;
+  const moves: Record<keyof BotMoveResult, ThreadId[]> = { moved: [], afterTurn: [], stayed: [] };
+  const note = (threadId: ThreadId, move: BotThreadMove) => {
+    if (move === "moved") moves.moved.push(threadId);
+    else if (move === "afterTurn") moves.afterTurn.push(threadId);
+    else if (move === "stays") moves.stayed.push(threadId);
+  };
+  if (projectId !== undefined) {
+    const projects = yield* ProjectService.ProjectService;
+    const project = yield* projects
+      .getById(projectId)
+      .pipe(Effect.mapError(toBotError("Could not read the project.", before.id)));
+    if (Option.isNone(project) || project.value.archivedAt != null)
+      return yield* new BotError({
+        message: "That project doesn't exist or is archived.",
+        botId: before.id,
+      });
+    // The main thread goes first: if it can't move, the bot keeps its project.
+    note(
+      before.mainThreadId,
+      yield* moveBotThread(before.mainThreadId, projectId).pipe(
+        Effect.mapError(moveError("Could not move the bot's main thread.", before.id)),
+      ),
+    );
+  }
   const bot = yield* bots.update(input);
   if (bot.name !== before.name) yield* renameMainThread(bot);
-  return bot;
+  if (projectId !== undefined) {
+    for (const chat of bot.chats) {
+      if (chat.threadId === bot.mainThreadId) continue;
+      const move = yield* moveBotThread(chat.threadId, projectId).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("could not move a bot chat", { botId: bot.id, cause }).pipe(
+            Effect.as<BotThreadMove>("stays"),
+          ),
+        ),
+      );
+      note(chat.threadId, move);
+    }
+  }
+  return { bot, moves: moves as BotMoveResult };
 });
+
+/**
+ * A bot thread that was busy when its bot changed project moves once it is free. Called after
+ * each of its turns ends, and from the daily sweep in case the server restarted in between.
+ */
+const followBotProject = Effect.fn("botActions.followBotProject")(
+  function* (bot: Bot, threadId: ThreadId) {
+    const move = yield* moveBotThread(threadId, bot.projectId).pipe(
+      // The run's end can reach this before its records settle; ask again shortly.
+      Effect.filterOrFail(
+        (result) => result !== "afterTurn",
+        () => "busy" as const,
+      ),
+      Effect.retry({ times: 3, schedule: Schedule.spaced(Duration.seconds(2)) }),
+      Effect.catchIf(
+        (cause) => cause === "busy",
+        () => Effect.succeed<BotThreadMove>("afterTurn"),
+      ),
+    );
+    if (move === "moved")
+      yield* Effect.logInfo("moved a bot thread to its project", { botId: bot.id, threadId });
+  },
+  (effect, bot, threadId) =>
+    effect.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("could not move a bot thread to its project", {
+          botId: bot.id,
+          threadId,
+          cause,
+        }),
+      ),
+    ),
+);
 
 /** The model and modes the bot's main thread runs on now, for a thread it starts. */
 const mainThreadSettings = Effect.fn("botActions.mainThreadSettings")(function* (bot: Bot) {
@@ -250,11 +385,31 @@ export const runChatActivity = Effect.gen(function* () {
       ),
   );
 
-  yield* Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
-    event.type === "run.updated" && event.payload.status === "completed"
-      ? record(event.threadId)
-      : Effect.void,
+  /** The bot whose main thread or open chat this is, when one's project changed under it. */
+  const follow = Effect.fn("botActions.followAfterTurn")(
+    function* (threadId: ThreadId) {
+      const { bots: all } = yield* bots.list();
+      const bot = all.find((candidate) => isBotChatThread(candidate, threadId));
+      if (bot !== undefined) yield* followBotProject(bot, threadId);
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("bot project follow skipped", { threadId, cause }),
+        ),
+      ),
   );
+
+  yield* Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) => {
+    if (event.type !== "run.updated") return Effect.void;
+    const status = event.payload.status;
+    if ((ACTIVE_RUN_STATUSES as ReadonlyArray<string>).includes(status)) return Effect.void;
+    // Its retries wait a few seconds, so it runs beside the stream instead of holding it up.
+    return Effect.andThen(
+      status === "completed" ? record(event.threadId) : Effect.void,
+      Effect.forkChild(follow(event.threadId)),
+    );
+  });
 });
 
 /** True when the thread has nothing running, waiting or asking, so closing it loses nothing. */
@@ -327,7 +482,11 @@ export const runChatSweep = Effect.gen(function* () {
     const { bots: all } = yield* bots.list();
     for (const bot of all) {
       yield* keepOpen(bot);
-      for (const chat of bot.chats) yield* sweepChat(bot, chat.threadId);
+      yield* followBotProject(bot, bot.mainThreadId);
+      for (const chat of bot.chats) {
+        if (chat.threadId !== bot.mainThreadId) yield* followBotProject(bot, chat.threadId);
+        yield* sweepChat(bot, chat.threadId);
+      }
     }
   }).pipe(Effect.catch((cause) => Effect.logWarning("bot chat sweep failed", { cause })));
 

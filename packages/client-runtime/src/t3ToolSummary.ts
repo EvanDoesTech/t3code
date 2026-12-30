@@ -1666,6 +1666,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "bot-create": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Created ${{ count }} bot`,
+                other: part`Created ${{ count }} bots`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to create ${{ count }} bot`,
+                other: part`Tried to create ${{ count }} bots`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "bot-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated ${{ count }} bot`,
+                other: part`Updated ${{ count }} bots`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update ${{ count }} bot`,
+                other: part`Tried to update ${{ count }} bots`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "bot-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted ${{ count }} bot`,
+                other: part`Deleted ${{ count }} bots`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete ${{ count }} bot`,
+                other: part`Tried to delete ${{ count }} bots`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "bot-send": {
       const count = selected.length;
       label = done

@@ -61,6 +61,9 @@ export type T3McpToolSummaryAction =
   | "bot-read"
   | "bot-memory-edit"
   | "bot-send"
+  | "bot-create"
+  | "bot-update"
+  | "bot-delete"
   | "widget-list"
   | "widget-delete"
   | "mcp-server-list"
@@ -461,6 +464,9 @@ const T3_MCP_TOOL_DEFINITIONS = {
   bot_memory_read: tool(["Read", "Reading", "Read", "bot memory"], "bot-read"),
   bot_memory_edit: tool(["Edit", "Editing", "Edited", "bot memory"], "bot-memory-edit"),
   bot_send: tool(["Message", "Messaging", "Messaged", "a bot"], "bot-send"),
+  bot_create: tool(["Create", "Creating", "Created", "a bot"], "bot-create"),
+  bot_update: tool(["Update", "Updating", "Updated", "a bot"], "bot-update"),
+  bot_delete: tool(["Delete", "Deleting", "Deleted", "a bot"], "bot-delete"),
   t3_widget_delete: tool(
     ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
     "widget-delete",

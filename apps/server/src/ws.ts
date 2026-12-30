@@ -3469,6 +3469,7 @@ const layerWsRpc = (
           | SecureRandom.SecureRandom
           | Orchestrator.OrchestratorV2
           | ProjectStore.ProjectStoreV2
+          | ProjectService.ProjectService
           | TextGeneration.TextGeneration
         >();
         const workflows = yield* Workflows.Workflows;
@@ -4082,7 +4083,7 @@ const layerWsRpc = (
             ),
           [WS_METHODS.botsUpdate]: (input) =>
             BotActions.updateBot(input).pipe(
-              Effect.map((bot) => ({ bot })),
+              Effect.map(({ bot }) => ({ bot })),
               Effect.provide(botContext),
             ),
           [WS_METHODS.botsSetMemory]: (input) =>
