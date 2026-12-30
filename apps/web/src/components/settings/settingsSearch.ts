@@ -531,6 +531,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sort projects sidebar manual created recent")],
   },
   {
+    id: "bot-order",
+    title: msg("Bot order"),
+    to: "/settings/general",
+    searchTerms: [msg("sort bots sidebar manual recent message move up down")],
+  },
+  {
     id: "snooze-options",
     title: msg("Snooze options"),
     to: "/settings/threads",

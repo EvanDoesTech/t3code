@@ -60,7 +60,7 @@ import { textDirection } from "../textDirection";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { BotAvatar } from "./BotAvatar";
 import { openBotDialog } from "./BotDialog";
-import { useBots } from "./useBots";
+import { useBots, useDeleteBot } from "./useBots";
 
 export interface BotsSearch {
   readonly bot?: string;
@@ -212,7 +212,7 @@ function BotDetail(props: {
     (candidate) => candidate.environmentId === environmentId && candidate.id === bot.projectId,
   );
   const compactBot = useAtomCommand(serverEnvironment.compactBot, { label: "bot compact" });
-  const deleteBot = useAtomCommand(serverEnvironment.deleteBot, { label: "bot delete" });
+  const deleteBot = useDeleteBot();
   const newChat = useAtomCommand(serverEnvironment.newBotChat, { label: "bot new chat" });
   const [compacting, setCompacting] = useState(false);
   const [startingChat, setStartingChat] = useState(false);
@@ -244,13 +244,7 @@ function BotDetail(props: {
   };
 
   const remove = async () => {
-    const confirmed = await requestConfirmDialog(
-      gt`Delete the bot ${bot.name}? Its memory is deleted. Its threads stay as regular threads.`,
-      { variant: "destructive" },
-    );
-    if (confirmed !== true) return;
-    const result = await deleteBot({ environmentId, input: { id: bot.id } });
-    if (result._tag === "Success") void navigate({ to: "/bots", search: {} });
+    if (await deleteBot(environmentId, bot)) void navigate({ to: "/bots", search: {} });
   };
 
   return (

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotId } from "@t3tools/contracts/bot";
 
-import { botCrewThreads, botMainThreadIds, botOpenChatThreads } from "./bots.ts";
+import { botCrewThreads, botMainThreadIds, botOpenChatThreads, moveBot, sortBots } from "./bots.ts";
 
 const environmentId = EnvironmentId.make("env-local");
 const mainThreadId = ThreadId.make("bot-main");
@@ -106,5 +107,67 @@ describe("botOpenChatThreads", () => {
       "bot-main",
       "old-chat",
     ]);
+  });
+});
+
+describe("sortBots", () => {
+  const sortable = (id: string, createdAt: string, chats: ReadonlyArray<string> = []) => ({
+    id: BotId.make(id),
+    mainThreadId: ThreadId.make(`${id}-main`),
+    chats: chats.map((chat) => ({ threadId: ThreadId.make(chat), createdAt })),
+    createdAt,
+  });
+  const activity = (
+    id: string,
+    latestUserMessageAt: string | null,
+    completedAt: string | null,
+    spawnedBy: string | null = null,
+  ) => ({
+    environmentId,
+    id: ThreadId.make(id),
+    lineage: {
+      parentThreadId: spawnedBy === null ? null : ThreadId.make(spawnedBy),
+      relationshipToParent: spawnedBy === null ? null : ("subagent" as const),
+      rootThreadId: ThreadId.make(spawnedBy ?? id),
+    },
+    deletedAt: null,
+    latestUserMessageAt,
+    latestRun:
+      completedAt === null
+        ? null
+        : {
+            runId: RunId.make("run"),
+            status: "completed" as const,
+            requestedAt: null,
+            startedAt: null,
+            completedAt,
+            assistantMessageId: null,
+          },
+  });
+  const bots = [
+    sortable("old", "2026-12-01T00:00:00.000Z", ["old-chat"]),
+    sortable("quiet", "2026-12-02T00:00:00.000Z"),
+    sortable("replied", "2026-12-01T00:00:00.000Z"),
+    sortable("crewed", "2026-12-01T00:00:00.000Z"),
+  ];
+  const threads = [
+    activity("old-chat", "2026-12-05T00:00:00.000Z", null),
+    activity("replied-main", "2026-12-03T00:00:00.000Z", "2026-12-06T00:00:00.000Z"),
+    activity("crewed-fork", null, "2026-12-07T00:00:00.000Z", "crewed-main"),
+  ];
+
+  it("puts the bot with the latest message in its chats or crew, from either side, first", () => {
+    const sorted = sortBots(bots, environmentId, threads, "recent", ["quiet"]);
+    expect(sorted.map((bot) => bot.id)).toEqual(["crewed", "replied", "old", "quiet"]);
+  });
+
+  it("follows the manual order, with bots it does not name after them", () => {
+    const sorted = sortBots(bots, environmentId, threads, "manual", ["quiet", "old"]);
+    expect(sorted.map((bot) => bot.id)).toEqual(["quiet", "old", "crewed", "replied"]);
+  });
+
+  it("moves a bot one place and stops at the ends", () => {
+    expect(moveBot(["a", "b", "c"], "c", -1)).toEqual(["a", "c", "b"]);
+    expect(moveBot(["a", "b", "c"], "a", -1)).toEqual(["a", "b", "c"]);
   });
 });

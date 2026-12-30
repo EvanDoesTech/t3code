@@ -3,14 +3,16 @@ import type { Bot, BotCreateInput, BotSharedMemory } from "@t3tools/contracts/bo
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
+import { requestConfirmDialog } from "../confirmDialog";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
 
 const NO_BOTS: ReadonlyArray<Bot> = [];
 const NO_SHARED_MEMORY: BotSharedMemory = { text: "", updatedAt: null };
@@ -30,6 +32,21 @@ export function useBots(): {
     environmentId,
     bots: query.data?.bots ?? NO_BOTS,
     shared: query.data?.shared ?? NO_SHARED_MEMORY,
+  };
+}
+
+/** Deletes a bot once the user confirms. Resolves true when it was deleted. */
+export function useDeleteBot(): (environmentId: EnvironmentId, bot: Bot) => Promise<boolean> {
+  const gt = useGT();
+  const deleteBot = useAtomCommand(serverEnvironment.deleteBot, { label: "bot delete" });
+  return async (environmentId, bot) => {
+    const confirmed = await requestConfirmDialog(
+      gt`Delete the bot ${bot.name}? Its memory is deleted. Its threads stay as regular threads.`,
+      { variant: "destructive" },
+    );
+    if (confirmed !== true) return false;
+    const result = await deleteBot({ environmentId, input: { id: bot.id } });
+    return result._tag === "Success";
   };
 }
 
