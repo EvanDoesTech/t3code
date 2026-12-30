@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
-import { botCrewThreads } from "./bots.ts";
+import { botCrewThreads, botMainThreadIds, botOpenChatThreads } from "./bots.ts";
 
 const environmentId = EnvironmentId.make("env-local");
 const mainThreadId = ThreadId.make("bot-main");
+const chatId = ThreadId.make("bot-chat");
+const bot = { mainThreadId, chats: [] };
 
 const thread = (
   id: string,
@@ -27,7 +29,7 @@ const thread = (
 
 describe("botCrewThreads", () => {
   it("lists the main thread's descendants, newest activity first", () => {
-    const crew = botCrewThreads({ mainThreadId }, environmentId, [
+    const crew = botCrewThreads(bot, environmentId, [
       thread("bot-main", {
         lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: mainThreadId },
       }),
@@ -45,7 +47,7 @@ describe("botCrewThreads", () => {
   });
 
   it("leaves out other trees, archived and settled threads, side chats and other environments", () => {
-    const crew = botCrewThreads({ mainThreadId }, environmentId, [
+    const crew = botCrewThreads(bot, environmentId, [
       thread("unrelated", {
         lineage: {
           parentThreadId: null,
@@ -66,5 +68,43 @@ describe("botCrewThreads", () => {
       thread("remote", { environmentId: EnvironmentId.make("env-remote") }),
     ]);
     expect(crew).toEqual([]);
+  });
+
+  it("counts threads its separate chats spawned as crew", () => {
+    const withChat = {
+      mainThreadId,
+      chats: [{ threadId: chatId, createdAt: "2026-12-01T00:00:00.000Z" }],
+    };
+    const crew = botCrewThreads(withChat, environmentId, [
+      thread("bot-chat", {
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: chatId },
+      }),
+      thread("from-chat", {
+        lineage: { parentThreadId: chatId, relationshipToParent: "subagent", rootThreadId: chatId },
+      }),
+    ]);
+    expect(crew.map((entry) => entry.id)).toEqual(["from-chat"]);
+  });
+});
+
+describe("botOpenChatThreads", () => {
+  it("lists open chats and leaves settled ones to the bot page", () => {
+    const withChats = {
+      chats: [
+        { threadId: chatId, createdAt: "2026-12-01T00:00:00.000Z" },
+        { threadId: ThreadId.make("old-chat"), createdAt: "2026-11-01T00:00:00.000Z" },
+      ],
+    };
+    const open = botOpenChatThreads(withChats, environmentId, [
+      thread("bot-chat"),
+      thread("old-chat", { settledOverride: "settled" }),
+      thread("other"),
+    ]);
+    expect(open.map((entry) => entry.id)).toEqual(["bot-chat"]);
+    expect([...botMainThreadIds([{ mainThreadId, chats: withChats.chats }])].toSorted()).toEqual([
+      "bot-chat",
+      "bot-main",
+      "old-chat",
+    ]);
   });
 });

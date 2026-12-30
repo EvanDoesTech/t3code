@@ -2220,6 +2220,22 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:compact",
       tag: WS_METHODS.botsCompact,
     }),
+    newBotChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:new-chat",
+      tag: WS_METHODS.botsNewChat,
+    }),
+    newBotMainThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:new-main-thread",
+      tag: WS_METHODS.botsNewMainThread,
+    }),
+    tidyBotNow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:tidy-now",
+      tag: WS_METHODS.botsTidyNow,
+    }),
+    undoBotTidyUp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:undo-tidy-up",
+      tag: WS_METHODS.botsUndoTidyUp,
+    }),
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",
       tag: WS_METHODS.homeWidgetsDelete,

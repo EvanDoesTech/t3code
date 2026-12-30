@@ -1,12 +1,18 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { botCrewThreads } from "@t3tools/client-runtime/state/bots";
+import { botCrewThreads, botOpenChatThreads } from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Bot } from "@t3tools/contracts/bot";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { ChevronRightIcon, PlusIcon, Settings2Icon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  MessageSquareIcon,
+  MessageSquarePlusIcon,
+  PlusIcon,
+  Settings2Icon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { BotAvatar } from "~/bots/BotAvatar";
@@ -14,7 +20,9 @@ import { openBotDialog } from "~/bots/BotDialog";
 import { useBots } from "~/bots/useBots";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
+import { serverEnvironment } from "~/state/server";
 import { useQuietThreadShells } from "~/state/entities";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams, isThreadRoutePathname } from "~/threadRoutes";
 import { useUiStateStore } from "~/uiStateStore";
@@ -36,7 +44,7 @@ import {
 } from "./SidebarThreadRow";
 
 const SECTION_COLLAPSED_KEY = "t3code:sidebar-bots-collapsed";
-/** Crew threads a bot shows before "Show more". */
+/** Chats and crew threads a bot shows before "Show more". */
 const VISIBLE_CREW = 3;
 
 const activityAt = (thread: EnvironmentThreadShell | undefined, bot: Bot) =>
@@ -138,10 +146,17 @@ function BotRow(props: {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [showAllCrew, setShowAllCrew] = useState(false);
+  const [startingChat, setStartingChat] = useState(false);
+  const newChat = useAtomCommand(serverEnvironment.newBotChat, { label: "bot new chat" });
   const main = threads.find(
     (thread) => thread.environmentId === environmentId && thread.id === bot.mainThreadId,
   );
-  const crew = botCrewThreads(bot, environmentId, threads);
+  // Separate chats first, then the crew they and the main thread spawned.
+  const chatIds = new Set(bot.chats.map((chat) => chat.threadId));
+  const crew = [
+    ...botOpenChatThreads(bot, environmentId, threads),
+    ...botCrewThreads(bot, environmentId, threads),
+  ];
   const shownCrew = showAllCrew ? crew : crew.slice(0, VISIBLE_CREW);
   const open = (threadId: ThreadId) => {
     if (isMobile) setOpenMobile(false);
@@ -149,6 +164,12 @@ function BotRow(props: {
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams({ environmentId, threadId }),
     });
+  };
+  const startChat = async () => {
+    setStartingChat(true);
+    const result = await newChat({ environmentId, input: { id: bot.id } });
+    setStartingChat(false);
+    if (result._tag === "Success") open(result.value.threadId);
   };
   const mainActive = isThreadRoutePathname(pathname, {
     environmentId,
@@ -185,6 +206,15 @@ function BotRow(props: {
         </button>
         <button
           type="button"
+          aria-label={gt`New chat with ${bot.name}`}
+          disabled={startingChat}
+          onClick={() => void startChat()}
+          className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground group-hover/bot:flex hover:text-sidebar-foreground focus-visible:flex disabled:opacity-50"
+        >
+          <MessageSquarePlusIcon aria-hidden className="size-3.5" />
+        </button>
+        <button
+          type="button"
           aria-label={gt`Bot settings for ${bot.name}`}
           onClick={() => {
             if (isMobile) setOpenMobile(false);
@@ -207,6 +237,12 @@ function BotRow(props: {
                 render={<button type="button" onClick={() => open(thread.id)} />}
                 className="w-full"
               >
+                {chatIds.has(thread.id) ? (
+                  <MessageSquareIcon
+                    aria-label={gt`Chat`}
+                    className="size-3 shrink-0 text-sidebar-muted-foreground"
+                  />
+                ) : null}
                 <span
                   className="min-w-0 flex-1 truncate text-left"
                   dir={textDirection(thread.title)}
@@ -216,7 +252,7 @@ function BotRow(props: {
                 <span className="shrink-0 text-sidebar-muted-foreground tabular-nums">
                   <BotThreadStatus
                     thread={thread}
-                    crew
+                    crew={!chatIds.has(thread.id)}
                     fallbackAt={thread.latestUserMessageAt ?? thread.updatedAt}
                   />
                 </span>

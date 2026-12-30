@@ -1,24 +1,41 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  BOT_MEMORY_ARCHIVE_TOPIC,
+  BOT_MEMORY_INDEX_LINE_CAP,
   BOT_MEMORY_MAX_LENGTH,
+  BOT_TOPIC_NAME_PATTERN,
   type Bot,
   type BotMemoryEdit,
   type BotMemoryFile,
+  type BotTidyUpEvery,
 } from "@t3tools/contracts/bot";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, Var, part, plural, useGT, useMessages } from "gt-react";
 import {
   BotIcon as BotGlyph,
+  BrushCleaningIcon,
+  FileTextIcon,
   MessageSquareIcon,
+  MessageSquarePlusIcon,
   PencilIcon,
   PlusIcon,
+  RotateCcwIcon,
   ShrinkIcon,
   Trash2Icon,
+  Undo2Icon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { RelativeTimeLabel } from "../components/sidebar/SidebarThreadRow";
 import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
@@ -34,7 +51,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { requestConfirmDialog } from "../confirmDialog";
 import { isElectron } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { useProjects } from "../state/entities";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -189,15 +206,16 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
   const project = projects.find(
     (candidate) => candidate.environmentId === environmentId && candidate.id === bot.projectId,
   );
-  const updateBot = useAtomCommand(serverEnvironment.updateBot, { label: "bot update" });
   const compactBot = useAtomCommand(serverEnvironment.compactBot, { label: "bot compact" });
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot, { label: "bot delete" });
+  const newChat = useAtomCommand(serverEnvironment.newBotChat, { label: "bot new chat" });
   const [compacting, setCompacting] = useState(false);
+  const [startingChat, setStartingChat] = useState(false);
 
-  const openThread = () =>
+  const openThread = (threadId: ThreadId) =>
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams({ environmentId, threadId: bot.mainThreadId }),
+      params: buildThreadRouteParams({ environmentId, threadId }),
     });
 
   const compact = async () => {
@@ -213,9 +231,16 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
     }
   };
 
+  const startChat = async () => {
+    setStartingChat(true);
+    const result = await newChat({ environmentId, input: { id: bot.id } });
+    setStartingChat(false);
+    if (result._tag === "Success") openThread(result.value.threadId);
+  };
+
   const remove = async () => {
     const confirmed = await requestConfirmDialog(
-      gt`Delete the bot ${bot.name}? Its memory is deleted. Its thread stays as a regular thread.`,
+      gt`Delete the bot ${bot.name}? Its memory is deleted. Its threads stay as regular threads.`,
       { variant: "destructive" },
     );
     if (confirmed !== true) return;
@@ -236,9 +261,18 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={openThread}>
+          <Button size="sm" onClick={() => openThread(bot.mainThreadId)}>
             <MessageSquareIcon aria-hidden />
             <T>Open thread</T>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={startingChat}
+            onClick={() => void startChat()}
+          >
+            <MessageSquarePlusIcon aria-hidden />
+            <T>New chat</T>
           </Button>
           <Button size="sm" variant="outline" disabled={compacting} onClick={() => void compact()}>
             <ShrinkIcon aria-hidden />
@@ -263,47 +297,223 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
         </div>
       </section>
 
-      <label className="flex items-start justify-between gap-4 rounded-lg border p-4">
-        <span className="flex flex-col gap-1">
-          <span className="text-sm font-medium">
-            <T>Compact automatically</T>
-          </span>
-          <span className="text-xs text-muted-foreground">
-            <T>
-              After a turn, the main thread compacts once its context passes 120,000 tokens. The
-              bot's memory keeps what compaction drops.
-            </T>
-          </span>
-        </span>
-        <Switch
-          checked={bot.autoCompact}
-          onCheckedChange={(checked) =>
-            void updateBot({ environmentId, input: { id: bot.id, autoCompact: checked } })
-          }
-        />
-      </label>
+      <TidyUpCard environmentId={environmentId} bot={bot} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <MemoryEditor
           environmentId={environmentId}
           bot={bot}
           file="memory"
+          saved={bot.memory}
           title={gt`Memory`}
-          description={gt`What the bot keeps for itself. Only its main thread reads it.`}
+          description={gt`MEMORY.md. Every chat of the bot loads its first ${{ cap: BOT_MEMORY_INDEX_LINE_CAP }} lines.`}
           placeholder={gt`Preferences, decisions and facts the bot should remember.`}
         />
         <MemoryEditor
           environmentId={environmentId}
           bot={bot}
           file="crew"
+          saved={bot.crewMemory}
           title={gt`Crew memory`}
           description={gt`What every thread the bot spawns follows, in any project.`}
           placeholder={gt`For example: in a new worktree, run the Convex setup before anything else.`}
         />
       </div>
 
+      <TopicFiles environmentId={environmentId} bot={bot} />
+      <BotChats environmentId={environmentId} bot={bot} onOpen={openThread} />
       <MemoryHistory environmentId={environmentId} bot={bot} />
     </WorkspacePageContainer>
+  );
+}
+
+/** Half-hour start times for the tidy-up, "00:00" to "23:30". */
+const TIDY_UP_TIMES = Array.from({ length: 48 }, (_, index) => {
+  const hour = String(Math.floor(index / 2)).padStart(2, "0");
+  return `${hour}:${index % 2 === 0 ? "00" : "30"}`;
+});
+
+const timeLabel = (at: string) => {
+  const [hour = 0, minute = 0] = at.split(":").map(Number);
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(Date.UTC(2000, 0, 1, hour, minute));
+};
+
+function TidyUpCard(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
+  const { bot, environmentId } = props;
+  const gt = useGT();
+  const tidyUp = bot.tidyUp;
+  const setting = tidyUp.setting;
+  const updateBot = useAtomCommand(serverEnvironment.updateBot, { label: "bot update" });
+  const tidyNow = useAtomCommand(serverEnvironment.tidyBotNow, { label: "bot tidy now" });
+  const undo = useAtomCommand(serverEnvironment.undoBotTidyUp, { label: "bot tidy undo" });
+  const [starting, setStarting] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const times = TIDY_UP_TIMES.includes(setting.at)
+    ? TIDY_UP_TIMES
+    : [...TIDY_UP_TIMES, setting.at].toSorted();
+
+  const update = (patch: { on?: boolean; every?: BotTidyUpEvery; at?: string }) =>
+    void updateBot({ environmentId, input: { id: bot.id, tidyUp: patch } });
+
+  const start = async () => {
+    setStarting(true);
+    await tidyNow({ environmentId, input: { id: bot.id } });
+    setStarting(false);
+  };
+
+  const undoLast = async () => {
+    setUndoing(true);
+    await undo({ environmentId, input: { id: bot.id } });
+    setUndoing(false);
+  };
+
+  const last = tidyUp.last;
+  const filed = last?.filed.reduce((total, entry) => total + entry.count, 0) ?? 0;
+
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border p-4">
+      <label className="flex items-start justify-between gap-4">
+        <span className="flex flex-col gap-1">
+          <span className="text-sm font-medium">
+            <T>Tidy memory</T>
+          </span>
+          <span className="text-xs text-muted-foreground">
+            <T>
+              The bot reads your chats since the last tidy-up, adds what is worth keeping to
+              MEMORY.md, files details into topic files and moves old lines to the archive. It skips
+              a night with no new chats.
+            </T>
+          </span>
+        </span>
+        <Switch checked={setting.on} onCheckedChange={(checked) => update({ on: checked })} />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={setting.every}
+          disabled={!setting.on}
+          onValueChange={(value) => {
+            if (value === "night" || value === "week") update({ every: value });
+          }}
+        >
+          <SelectTrigger size="xs" className="w-auto min-w-0" aria-label={gt`How often`}>
+            <SelectValue>{setting.every === "night" ? gt`Each night` : gt`Each week`}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectItem value="night" label={gt`Each night`}>
+              <T>Each night</T>
+            </SelectItem>
+            <SelectItem value="week" label={gt`Each week`}>
+              <T>Each week</T>
+            </SelectItem>
+          </SelectPopup>
+        </Select>
+        <Select
+          value={setting.at}
+          disabled={!setting.on}
+          onValueChange={(value) => {
+            if (typeof value === "string") update({ at: value });
+          }}
+        >
+          <SelectTrigger size="xs" className="w-auto min-w-0" aria-label={gt`Start time`}>
+            <SelectValue>{timeLabel(setting.at)}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {times.map((at) => (
+              <SelectItem key={at} value={at} label={timeLabel(at)}>
+                {timeLabel(at)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+        <span className="flex-1" />
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={starting || tidyUp.running}
+          onClick={() => void start()}
+        >
+          <BrushCleaningIcon aria-hidden />
+          {tidyUp.running ? <T>Tidying...</T> : <T>Tidy now</T>}
+        </Button>
+      </div>
+      {tidyUp.turnedOff !== null ? (
+        <p className="text-xs text-destructive">
+          <T>
+            Tidy-up turned itself off after failing too often: <Var>{tidyUp.turnedOff}</Var>. Turn
+            it back on to try again.
+          </T>
+        </p>
+      ) : tidyUp.error !== null ? (
+        <p className="text-xs text-destructive">
+          <T>
+            The last tidy-up failed: <Var>{tidyUp.error}</Var>
+          </T>
+        </p>
+      ) : null}
+      {last === null ? (
+        tidyUp.lastRunAt === null ? null : (
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Last checked <Var>{<RelativeTimeLabel timestamp={tidyUp.lastRunAt} />}</Var>. Nothing
+              needed changing.
+            </T>
+          </p>
+        )
+      ) : (
+        <div className="flex flex-col gap-2 rounded-md bg-muted/40 p-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex-1 text-muted-foreground">
+              {last.undone ? (
+                <T>
+                  Tidy-up <Var>{<RelativeTimeLabel timestamp={last.at} />}</Var>, undone.
+                </T>
+              ) : (
+                <T>
+                  Last tidy-up <Var>{<RelativeTimeLabel timestamp={last.at} />}</Var>
+                </T>
+              )}
+              {" · "}
+              {gt`${plural({ count: last.chats }, { one: part`${{ count: last.chats }} chat read`, other: part`${{ count: last.chats }} chats read` })}`}
+            </span>
+            {last.undoable && !last.undone ? (
+              <Button size="xs" variant="ghost" disabled={undoing} onClick={() => void undoLast()}>
+                <Undo2Icon aria-hidden />
+                <T>Undo</T>
+              </Button>
+            ) : null}
+          </div>
+          {last.undone ? null : (
+            <dl className="flex flex-wrap gap-x-4 gap-y-1">
+              {[
+                { label: gt`Learned`, value: last.learned.length },
+                { label: gt`Replaced`, value: last.replaced.length },
+                { label: gt`Filed`, value: filed },
+                { label: gt`Archived`, value: last.moved },
+                { label: gt`Merged`, value: last.merged },
+              ].map((entry) => (
+                <div key={entry.label} className="flex gap-1">
+                  <dt className="text-muted-foreground">{entry.label}</dt>
+                  <dd className="font-medium tabular-nums">{entry.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {!last.undone && last.learned.length > 0 ? (
+            <ul className="flex list-disc flex-col gap-0.5 pl-4">
+              {last.learned.map((line) => (
+                <li key={line} dir={textDirection(line)}>
+                  {line}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -311,12 +521,16 @@ function MemoryEditor(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly file: BotMemoryFile;
+  readonly topic?: string;
+  readonly saved: string;
   readonly title: string;
   readonly description: string;
   readonly placeholder: string;
+  readonly compact?: boolean;
+  readonly onSaved?: () => void;
 }) {
   const gt = useGT();
-  const saved = props.file === "memory" ? props.bot.memory : props.bot.crewMemory;
+  const saved = props.saved;
   const [draft, setDraft] = useState(saved);
   const [base, setBase] = useState(saved);
   const [saving, setSaving] = useState(false);
@@ -328,27 +542,40 @@ function MemoryEditor(props: {
   }
   const dirty = draft !== saved;
   const tooLong = draft.length > BOT_MEMORY_MAX_LENGTH;
+  const lines = draft.split("\n").filter((line) => line.trim() !== "").length;
+  const overLines = props.file === "memory" && lines > BOT_MEMORY_INDEX_LINE_CAP;
 
   const save = async () => {
     setSaving(true);
-    await setMemory({
+    const result = await setMemory({
       environmentId: props.environmentId,
-      input: { id: props.bot.id, file: props.file, text: draft },
+      input: {
+        id: props.bot.id,
+        file: props.file,
+        text: draft,
+        ...(props.topic === undefined ? {} : { topic: props.topic }),
+      },
     });
     setSaving(false);
+    if (result._tag === "Success") props.onSaved?.();
   };
 
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-end justify-between gap-2">
-        <div className="flex flex-col">
-          <h2 className="text-sm font-semibold">{props.title}</h2>
+        <div className="flex min-w-0 flex-col">
+          <h2 className="truncate text-sm font-semibold">{props.title}</h2>
           <p className="text-xs text-muted-foreground">{props.description}</p>
         </div>
-        <span
-          className={`shrink-0 text-xs tabular-nums ${tooLong ? "text-destructive" : "text-muted-foreground"}`}
-        >
-          {draft.length.toLocaleString()} / {BOT_MEMORY_MAX_LENGTH.toLocaleString()}
+        <span className="flex shrink-0 flex-col items-end text-xs tabular-nums">
+          {props.file === "memory" ? (
+            <span className={overLines ? "text-destructive" : "text-muted-foreground"}>
+              {gt`${{ lines }} / ${{ cap: BOT_MEMORY_INDEX_LINE_CAP }} lines`}
+            </span>
+          ) : null}
+          <span className={tooLong ? "text-destructive" : "text-muted-foreground"}>
+            {draft.length.toLocaleString()} / {BOT_MEMORY_MAX_LENGTH.toLocaleString()}
+          </span>
         </span>
       </div>
       <Textarea
@@ -356,7 +583,7 @@ function MemoryEditor(props: {
         value={draft}
         placeholder={props.placeholder}
         onChange={(event) => setDraft(event.target.value)}
-        className="min-h-64"
+        className={props.compact === true ? "min-h-40" : "min-h-64"}
       />
       <div className="flex justify-end gap-2">
         <Button
@@ -376,6 +603,238 @@ function MemoryEditor(props: {
           <T>Save</T>
         </Button>
       </div>
+    </section>
+  );
+}
+
+const topicPath = (name: string) => `memory/${name}.md`;
+
+const countLines = (text: string) => text.split("\n").filter((line) => line.trim() !== "").length;
+
+function TopicFiles(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
+  const { bot, environmentId } = props;
+  const gt = useGT();
+  const [open, setOpen] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const lineCount = (count: number) =>
+    gt`${plural({ count }, { one: part`${{ count }} line`, other: part`${{ count }} lines` })}`;
+  const [newName, setNewName] = useState("");
+  const topics = bot.topics.toSorted((left, right) =>
+    left.name === BOT_MEMORY_ARCHIVE_TOPIC
+      ? 1
+      : right.name === BOT_MEMORY_ARCHIVE_TOPIC
+        ? -1
+        : left.name.localeCompare(right.name),
+  );
+  const nameTaken = topics.some((topic) => topic.name === newName);
+  const nameValid = BOT_TOPIC_NAME_PATTERN.test(newName) && !nameTaken;
+
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex items-end justify-between gap-2">
+        <div className="flex flex-col">
+          <h2 className="text-sm font-semibold">
+            <T>Topic files</T>
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Details MEMORY.md points to. The bot reads one when it needs it. The archive holds
+              lines tidy-up retired.
+            </T>
+          </p>
+        </div>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            setCreating(!creating);
+            setNewName("");
+          }}
+        >
+          <PlusIcon aria-hidden />
+          <T>New topic</T>
+        </Button>
+      </div>
+      {creating ? (
+        <div className="flex flex-col gap-2 rounded-lg border p-3">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-muted-foreground">memory/</span>
+            <Input
+              aria-label={gt`Topic name`}
+              value={newName}
+              placeholder={gt`deploys`}
+              onChange={(event) => setNewName(event.target.value.toLowerCase())}
+              className="max-w-56"
+              size="sm"
+            />
+            <span className="text-muted-foreground">.md</span>
+          </div>
+          {newName !== "" && !nameValid ? (
+            <p className="text-xs text-destructive">
+              {nameTaken ? (
+                <T>That topic file exists.</T>
+              ) : (
+                <T>Use lowercase letters, numbers and dashes, up to 40 characters.</T>
+              )}
+            </p>
+          ) : null}
+          {nameValid ? (
+            <MemoryEditor
+              environmentId={environmentId}
+              bot={bot}
+              file="topic"
+              topic={newName}
+              saved=""
+              title={topicPath(newName)}
+              description={gt`Saving creates the file.`}
+              placeholder={gt`Details on this topic, one fact per line.`}
+              compact
+              onSaved={() => {
+                setOpen(newName);
+                setCreating(false);
+                setNewName("");
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      {topics.length === 0 ? (
+        creating ? null : (
+          <p className="rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
+            <T>No topic files yet. Tidy-up and the bot create them as MEMORY.md grows.</T>
+          </p>
+        )
+      ) : (
+        <ul className="flex flex-col divide-y rounded-lg border">
+          {topics.map((topic) => (
+            <li key={topic.name} className="flex flex-col">
+              <button
+                type="button"
+                onClick={() => setOpen(open === topic.name ? null : topic.name)}
+                className="flex cursor-pointer items-center gap-3 px-4 py-2 text-left text-sm hover:bg-accent"
+              >
+                <FileTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex-1 truncate font-mono text-xs">{topicPath(topic.name)}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {lineCount(countLines(topic.text))}
+                </span>
+                <span className="w-8 shrink-0 text-right text-xs text-muted-foreground">
+                  <RelativeTimeLabel timestamp={topic.updatedAt} />
+                </span>
+              </button>
+              {open === topic.name ? (
+                <div className="px-4 pb-3">
+                  <MemoryEditor
+                    environmentId={environmentId}
+                    bot={bot}
+                    file="topic"
+                    topic={topic.name}
+                    saved={topic.text}
+                    title={topicPath(topic.name)}
+                    description={gt`Saving it empty deletes the file.`}
+                    placeholder={gt`Details on this topic, one fact per line.`}
+                    compact
+                  />
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function BotChats(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly onOpen: (threadId: ThreadId) => void;
+}) {
+  const { bot, environmentId } = props;
+  const gt = useGT();
+  const threads = useQuietThreadShells();
+  const newMainThread = useAtomCommand(serverEnvironment.newBotMainThread, {
+    label: "bot new main thread",
+  });
+  const [replacing, setReplacing] = useState(false);
+  const shell = (threadId: ThreadId) =>
+    threads.find((thread) => thread.environmentId === environmentId && thread.id === threadId);
+  const rows = [
+    { threadId: bot.mainThreadId, main: true, createdAt: bot.createdAt },
+    ...bot.chats.map((chat) => ({ ...chat, main: false })),
+  ];
+
+  const replaceMain = async () => {
+    const confirmed = await requestConfirmDialog(
+      gt`Start a new main thread for ${bot.name}? The current one moves to its chats and settles. Memory carries over.`,
+    );
+    if (confirmed !== true) return;
+    setReplacing(true);
+    const result = await newMainThread({ environmentId, input: { id: bot.id } });
+    setReplacing(false);
+    if (result._tag === "Success") props.onOpen(result.value.bot.mainThreadId);
+  };
+
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex items-end justify-between gap-2">
+        <div className="flex flex-col">
+          <h2 className="text-sm font-semibold">
+            <T>Chats</T>
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Every chat shares the bot's memory and sees what the others did in the last two days.
+              A chat settles after 7 quiet days. The main thread never does.
+            </T>
+          </p>
+        </div>
+        <Button size="xs" variant="outline" disabled={replacing} onClick={() => void replaceMain()}>
+          <RotateCcwIcon aria-hidden />
+          <T>New main thread</T>
+        </Button>
+      </div>
+      <ul className="flex flex-col divide-y rounded-lg border">
+        {rows.map((row) => {
+          const thread = shell(row.threadId);
+          const title = thread?.title ?? gt`Chat`;
+          const settled = thread !== undefined && thread.settledOverride === "settled";
+          return (
+            <li key={row.threadId}>
+              <button
+                type="button"
+                onClick={() => props.onOpen(row.threadId)}
+                className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-sm hover:bg-accent"
+              >
+                <MessageSquareIcon
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+                <span
+                  className={`flex-1 truncate ${settled ? "text-muted-foreground" : ""}`}
+                  dir={textDirection(title)}
+                >
+                  {title}
+                </span>
+                {row.main ? (
+                  <span className="shrink-0 rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">
+                    <T>Main thread</T>
+                  </span>
+                ) : settled ? (
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    <T>Settled</T>
+                  </span>
+                ) : null}
+                <span className="w-8 shrink-0 text-right text-xs text-muted-foreground">
+                  <RelativeTimeLabel
+                    timestamp={thread?.latestUserMessageAt ?? thread?.updatedAt ?? row.createdAt}
+                  />
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
@@ -402,11 +861,13 @@ function MemoryHistory(props: { readonly environmentId: EnvironmentId; readonly 
   const editorLabel = (edit: BotMemoryEdit) =>
     edit.editor.kind === "user"
       ? gt`You`
-      : edit.editor.botId === props.bot.id
-        ? gt`This bot`
-        : edit.editor.botId !== undefined
-          ? gt`Another bot`
-          : gt`An agent`;
+      : edit.editor.kind === "tidyUp"
+        ? gt`Tidy-up`
+        : edit.editor.botId === props.bot.id
+          ? gt`This bot`
+          : edit.editor.botId !== undefined
+            ? gt`Another bot`
+            : gt`An agent`;
 
   return (
     <section className="flex flex-col gap-2">
@@ -422,7 +883,11 @@ function MemoryHistory(props: { readonly environmentId: EnvironmentId; readonly 
               className="flex cursor-pointer items-center gap-3 px-4 py-2 text-left text-sm hover:bg-accent"
             >
               <span className="flex-1 truncate">
-                {edit.file === "memory" ? gt`Memory` : gt`Crew memory`}
+                {edit.file === "memory"
+                  ? gt`Memory`
+                  : edit.file === "crew"
+                    ? gt`Crew memory`
+                    : topicPath(edit.topic ?? "")}
                 <span className="text-muted-foreground"> · {editorLabel(edit)}</span>
               </span>
               <span className="shrink-0 text-xs text-muted-foreground">

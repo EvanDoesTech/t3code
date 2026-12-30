@@ -852,16 +852,15 @@ export const layer: Layer.Layer<
     const botContextFor = (thread: OrchestrationV2AppThread) =>
       Option.isNone(bots)
         ? Effect.succeed([] as ReadonlyArray<Bots.BotTurnContext>)
-        : bots.value.ownerOf(thread).pipe(
-            Effect.map((owner) =>
-              owner === undefined ? [] : [Bots.botTurnContext(owner.bot, owner.role)],
-            ),
-            Effect.catch((cause) =>
-              Effect.logWarning("Failed to read bot memory.", { cause }).pipe(
-                Effect.as([] as ReadonlyArray<Bots.BotTurnContext>),
+        : bots.value
+            .turnContext(thread)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to read bot memory.", { cause }).pipe(
+                  Effect.as([] as ReadonlyArray<Bots.BotTurnContext>),
+                ),
               ),
-            ),
-          );
+            );
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;

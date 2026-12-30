@@ -505,6 +505,7 @@ import {
   BotIdInput,
   BotListInput,
   BotListResult,
+  BotNewChatResult,
   BotResult,
   BotSetMemoryInput,
   BotUpdateInput,
@@ -745,6 +746,10 @@ export const WS_METHODS = {
   botsDelete: "bots.delete",
   botsHistory: "bots.history",
   botsCompact: "bots.compact",
+  botsNewChat: "bots.newChat",
+  botsNewMainThread: "bots.newMainThread",
+  botsTidyNow: "bots.tidyNow",
+  botsUndoTidyUp: "bots.undoTidyUp",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2808,6 +2813,30 @@ const WsBotsCompactRpc = Rpc.make(WS_METHODS.botsCompact, {
   error: botRpcError,
 });
 
+const WsBotsNewChatRpc = Rpc.make(WS_METHODS.botsNewChat, {
+  payload: BotIdInput,
+  success: BotNewChatResult,
+  error: botRpcError,
+});
+
+const WsBotsNewMainThreadRpc = Rpc.make(WS_METHODS.botsNewMainThread, {
+  payload: BotIdInput,
+  success: BotResult,
+  error: botRpcError,
+});
+
+const WsBotsTidyNowRpc = Rpc.make(WS_METHODS.botsTidyNow, {
+  payload: BotIdInput,
+  success: BotResult,
+  error: botRpcError,
+});
+
+const WsBotsUndoTidyUpRpc = Rpc.make(WS_METHODS.botsUndoTidyUp, {
+  payload: BotIdInput,
+  success: BotResult,
+  error: botRpcError,
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2981,6 +3010,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsDeleteRpc,
   WsBotsHistoryRpc,
   WsBotsCompactRpc,
+  WsBotsNewChatRpc,
+  WsBotsNewMainThreadRpc,
+  WsBotsTidyNowRpc,
+  WsBotsUndoTidyUpRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

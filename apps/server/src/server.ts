@@ -151,6 +151,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Bots from "./bots.ts";
 import * as BotActions from "./botActions.ts";
+import * as BotTidyUp from "./botTidyUp.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -746,8 +747,17 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
-const layerBotAutoCompactionWorker = Layer.effectDiscard(
-  Effect.forkScoped(BotActions.runAutoCompaction),
+// Bots: notes each chat's latest turn for the others, closes quiet separate chats, and tidies
+// memory at night.
+const layerBotWorkers = Layer.effectDiscard(
+  Effect.all(
+    [
+      Effect.forkScoped(BotActions.runChatActivity),
+      Effect.forkScoped(BotActions.runChatSweep),
+      Effect.forkScoped(BotTidyUp.runTidyUps),
+    ],
+    { discard: true },
+  ),
 );
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
@@ -815,7 +825,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HostTimeZone.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
-  layerBotAutoCompactionWorker,
+  layerBotWorkers,
   StorageCleanup.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

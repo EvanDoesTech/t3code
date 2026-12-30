@@ -182,6 +182,8 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Bots from "./bots.ts";
 import * as BotActions from "./botActions.ts";
+import * as BotTidyUp from "./botTidyUp.ts";
+import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -3465,6 +3467,9 @@ const layerWsRpc = (
           | Bots.BotService
           | ThreadManagementService.ThreadManagementService
           | SecureRandom.SecureRandom
+          | Orchestrator.OrchestratorV2
+          | ProjectStore.ProjectStoreV2
+          | TextGeneration.TextGeneration
         >();
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -4081,6 +4086,7 @@ const layerWsRpc = (
               .editMemory({
                 id: input.id,
                 file: input.file,
+                topic: input.topic,
                 operation: { op: "set", text: input.text },
                 editor: { kind: "user" },
               })
@@ -4092,6 +4098,20 @@ const layerWsRpc = (
               Effect.map((bot) => ({ bot })),
               Effect.provide(botContext),
             ),
+          [WS_METHODS.botsNewChat]: (input) =>
+            BotActions.newBotChat(input.id).pipe(Effect.provide(botContext)),
+          [WS_METHODS.botsNewMainThread]: (input) =>
+            BotActions.newBotMainThread(input.id).pipe(
+              Effect.map((bot) => ({ bot })),
+              Effect.provide(botContext),
+            ),
+          [WS_METHODS.botsTidyNow]: (input) =>
+            BotTidyUp.tidyUpNow(input.id).pipe(
+              Effect.map((bot) => ({ bot })),
+              Effect.provide(botContext),
+            ),
+          [WS_METHODS.botsUndoTidyUp]: (input) =>
+            bots.undoTidyUp(input.id).pipe(Effect.map((bot) => ({ bot }))),
           [WS_METHODS.homeWidgetsDelete]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),

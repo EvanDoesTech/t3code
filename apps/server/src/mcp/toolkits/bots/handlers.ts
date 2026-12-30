@@ -52,18 +52,28 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
       };
     }),
   ),
-  bot_memory_read: McpToolAccess.reads(({ botId }) =>
-    resolveBot(botId).pipe(
-      Effect.map((bot) => ({
+  bot_memory_read: McpToolAccess.reads(({ botId, topic }) =>
+    Effect.gen(function* () {
+      const bot = yield* resolveBot(botId);
+      const file =
+        topic === undefined ? undefined : bot.topics.find((candidate) => candidate.name === topic);
+      if (topic !== undefined && file === undefined)
+        return yield* failure(`${bot.name} has no topic file named ${topic}.`);
+      return {
         id: bot.id,
         name: bot.name,
         memory: bot.memory,
         crewMemory: bot.crewMemory,
-      })),
-    ),
+        topics: bot.topics.map((entry) => ({
+          name: entry.name,
+          lines: entry.text.split("\n").filter((line) => line.trim() !== "").length,
+        })),
+        ...(file === undefined ? {} : { topic: { name: file.name, text: file.text } }),
+      };
+    }),
   ),
   bot_memory_edit: McpToolAccess.writes(
-    ({ botId, file, op, text, find }) =>
+    ({ botId, file, topic, op, text, find }) =>
       Effect.gen(function* () {
         const target = yield* resolveBot(botId);
         const own = yield* callerBot;
@@ -71,10 +81,13 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
         const bots = yield* Bots.BotService;
         if (op === "replace" && find === undefined)
           return yield* failure("`replace` needs `find`.");
+        if (file === "topic" && topic === undefined)
+          return yield* failure('`file: "topic"` needs `topic`.');
         const bot = yield* bots
           .editMemory({
             id: target.id,
             file,
+            topic,
             operation: op === "replace" ? { op, find: find ?? "", text } : { op, text },
             editor:
               scope.thread === undefined
@@ -86,12 +99,13 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
                   },
           })
           .pipe(Effect.mapError(toFailure));
-        return {
-          id: bot.id,
-          name: bot.name,
-          file,
-          length: (file === "memory" ? bot.memory : bot.crewMemory).length,
-        };
+        const after =
+          file === "memory"
+            ? bot.memory
+            : file === "crew"
+              ? bot.crewMemory
+              : (bot.topics.find((candidate) => candidate.name === topic)?.text ?? "");
+        return { id: bot.id, name: bot.name, file, length: after.length };
       }),
     { linkedCallers },
   ),

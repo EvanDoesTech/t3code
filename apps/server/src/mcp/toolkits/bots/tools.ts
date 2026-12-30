@@ -1,5 +1,5 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { BotId, BotMemoryFile } from "@t3tools/contracts/bot";
+import { BotId, BotMemoryFile, BotTopicName } from "@t3tools/contracts/bot";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
@@ -47,13 +47,18 @@ const BotListTool = Tool.make("bot_list", {
 const BotMemoryReadTool = Tool.make("bot_memory_read", {
   ...shared,
   description:
-    "Read a bot's memory (what the bot keeps for itself) and crew memory (what every thread it spawns follows).",
-  parameters: Schema.Struct({ botId: OptionalBotId }),
+    "Read a bot's memory: MEMORY.md (what the bot keeps for itself, whole), crew memory (what every thread it spawns follows), and the list of its topic files (memory/<topic>.md, the details MEMORY.md points to; `archive` holds retired lines). Pass `topic` to read one topic file.",
+  parameters: Schema.Struct({
+    botId: OptionalBotId,
+    topic: Schema.optionalKey(BotTopicName.annotate({ description: "A topic file to read." })),
+  }),
   success: Schema.Struct({
     id: BotId,
     name: Schema.String,
     memory: Schema.String,
     crewMemory: Schema.String,
+    topics: Schema.Array(Schema.Struct({ name: Schema.String, lines: Schema.Int })),
+    topic: Schema.optionalKey(Schema.Struct({ name: Schema.String, text: Schema.String })),
   }),
 })
   .annotate(Tool.Title, "Read bot memory")
@@ -64,12 +69,18 @@ const BotMemoryReadTool = Tool.make("bot_memory_read", {
 const BotMemoryEditTool = Tool.make("bot_memory_edit", {
   ...shared,
   description:
-    "Change a bot's memory or crew memory, yours or another bot's. `append` adds lines at the end, `replace` swaps the exact text in `find` (it must occur once) for `text`, `set` replaces the whole file. Keep memory short: it rides along with every turn. Asked to change every bot's memory: `bot_list`, then one edit per bot.",
+    "Change a bot's memory, crew memory or one of its topic files, yours or another bot's. `append` adds lines at the end, `replace` swaps the exact text in `find` (it must occur once) for `text`, `set` replaces the whole file (an empty topic file is deleted). MEMORY.md is one dated line per fact, newest first; details go in a topic file with a pointer line in MEMORY.md. Asked to change every bot's memory: `bot_list`, then one edit per bot.",
   parameters: Schema.Struct({
     botId: OptionalBotId,
     file: BotMemoryFile.annotate({
-      description: "`memory` is the bot's own; `crew` is what its spawned threads follow.",
+      description:
+        "`memory` is the bot's MEMORY.md; `crew` is what its spawned threads follow; `topic` is memory/<topic>.md, named in `topic`.",
     }),
+    topic: Schema.optionalKey(
+      BotTopicName.annotate({
+        description: 'With `file: "topic"`: lowercase words joined by "-", like `release-steps`.',
+      }),
+    ),
     op: Schema.Literals(["append", "replace", "set"]),
     text: Schema.String,
     find: Schema.optionalKey(Schema.String.annotate({ description: "With `replace` only." })),

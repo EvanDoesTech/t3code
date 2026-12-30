@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BotError,
   type Bot,
@@ -6,9 +6,15 @@ import {
   type BotId,
   type BotUpdateInput,
 } from "@t3tools/contracts/bot";
-import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
+import {
+  IDLE_COMPACTION_TEXT,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import { BotService } from "./bots.ts";
@@ -18,10 +24,9 @@ import * as ThreadManagementService from "./orchestration-v2/ThreadManagementSer
 // Bot actions that touch threads. They sit outside BotService because the provider runtime reads
 // BotService for turn context, and BotService depending on thread management would form a cycle.
 
-/** Past this many tokens of context, a bot's main thread compacts after its turn. */
-const BOT_AUTO_COMPACT_MIN_TOKENS = 120_000;
-
-const COMPACTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+/** A finished separate chat closes after this long without a turn. Main threads never close. */
+const QUIET_BOT_CHAT_CLOSE_MS = 7 * 24 * 60 * 60 * 1000;
+const ACTIVE_RUN_STATUSES = ["preparing", "queued", "starting", "running", "waiting"] as const;
 
 const toBotError = (message: string, botId?: BotId) => (cause: unknown) =>
   new BotError({ message, cause, ...(botId === undefined ? {} : { botId }) });
@@ -31,9 +36,14 @@ const newId = Effect.gen(function* () {
   return yield* random.uuidV4();
 });
 
-/** Creates the bot's main thread, then the bot. */
-export const createBot = Effect.fn("botActions.createBot")(function* (input: BotCreateInput) {
-  const bots = yield* BotService;
+const createThread = Effect.fn("botActions.createThread")(function* (input: {
+  readonly projectId: BotCreateInput["projectId"];
+  readonly title: string;
+  readonly titleRenamed: boolean;
+  readonly modelSelection: BotCreateInput["modelSelection"];
+  readonly runtimeMode: BotCreateInput["runtimeMode"];
+  readonly interactionMode: BotCreateInput["interactionMode"];
+}) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const threadId = ThreadId.make(yield* newId);
   yield* threads
@@ -41,11 +51,11 @@ export const createBot = Effect.fn("botActions.createBot")(function* (input: Bot
       type: "thread.create",
       createdBy: "user",
       creationSource: "web",
-      commandId: CommandId.make(`bot-create:${threadId}`),
+      commandId: CommandId.make(`bot-thread-create:${threadId}`),
       threadId,
       projectId: input.projectId,
-      title: input.name,
-      titleRenamed: true,
+      title: input.title,
+      titleRenamed: input.titleRenamed,
       modelSelection: input.modelSelection,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
@@ -53,6 +63,29 @@ export const createBot = Effect.fn("botActions.createBot")(function* (input: Bot
       worktreePath: null,
     })
     .pipe(Effect.mapError(toBotError("Could not create the bot's thread.")));
+  return threadId;
+});
+
+/** A main thread never settles on its own, so the bot is always where you left it. */
+const keepMainThreadOpen = Effect.fn("botActions.keepMainThreadOpen")(function* (
+  threadId: ThreadId,
+) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  yield* threads
+    .dispatch({
+      type: "thread.auto-settle.set",
+      commandId: CommandId.make(`bot-keep-open:${threadId}:${yield* newId}`),
+      threadId,
+      enabled: false,
+    })
+    .pipe(Effect.mapError(toBotError("Could not keep the bot's thread open.")));
+});
+
+/** Creates the bot's main thread, then the bot. */
+export const createBot = Effect.fn("botActions.createBot")(function* (input: BotCreateInput) {
+  const bots = yield* BotService;
+  const threadId = yield* createThread({ ...input, title: input.name, titleRenamed: true });
+  yield* keepMainThreadOpen(threadId);
   return yield* bots.insert({
     name: input.name,
     icon: input.icon,
@@ -83,33 +116,79 @@ export const updateBot = Effect.fn("botActions.updateBot")(function* (input: Bot
   return bot;
 });
 
+/** The model and modes the bot's main thread runs on now, for a thread it starts. */
+const mainThreadSettings = Effect.fn("botActions.mainThreadSettings")(function* (bot: Bot) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const { thread } = yield* threads
+    .getThreadRecords(bot.mainThreadId, [])
+    .pipe(Effect.mapError(toBotError("Could not read the bot's main thread.", bot.id)));
+  return {
+    modelSelection: thread.modelSelection,
+    runtimeMode: thread.runtimeMode,
+    interactionMode: thread.interactionMode,
+  };
+});
+
+/** Starts a separate chat: a thread that shares the bot's memory, apart from its main thread. */
+export const newBotChat = Effect.fn("botActions.newBotChat")(function* (id: BotId) {
+  const bots = yield* BotService;
+  const bot = yield* bots.get(id);
+  const threadId = yield* createThread({
+    projectId: bot.projectId,
+    title: `${bot.name} chat`,
+    titleRenamed: false,
+    ...(yield* mainThreadSettings(bot)),
+  });
+  return { bot: yield* bots.addChat(id, threadId), threadId };
+});
+
+/** Starts a fresh main thread. The old one stays in history as one of the bot's chats. */
+export const newBotMainThread = Effect.fn("botActions.newBotMainThread")(function* (id: BotId) {
+  const bots = yield* BotService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const bot = yield* bots.get(id);
+  const threadId = yield* createThread({
+    projectId: bot.projectId,
+    title: bot.name,
+    titleRenamed: true,
+    ...(yield* mainThreadSettings(bot)),
+  });
+  yield* keepMainThreadOpen(threadId);
+  const next = yield* bots.replaceMainThread(id, threadId);
+  yield* threads
+    .dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make(`bot-old-main-settle:${bot.mainThreadId}:${yield* newId}`),
+      threadId: bot.mainThreadId,
+    })
+    .pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not settle the bot's old main thread.", { cause }),
+      ),
+    );
+  return next;
+});
+
 /** The Compact button: queues `/compact` on the bot's main thread now. */
 export const compactBotNow = Effect.fn("botActions.compactBotNow")(function* (id: BotId) {
   const bots = yield* BotService;
-  const bot = yield* bots.get(id);
-  yield* compactBot(bot, { createdBy: "user", key: yield* newId });
-  return bot;
-});
-
-/** Queues `/compact` on the bot's main thread. */
-const compactBot = Effect.fn("botActions.compactBot")(function* (
-  bot: Bot,
-  source: { readonly createdBy: "user" | "agent"; readonly key: string },
-) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const bot = yield* bots.get(id);
+  const key = yield* newId;
   yield* threads
     .sendToThread({
       projectId: bot.projectId,
-      commandId: CommandId.make(`bot-compact:${bot.id}:${source.key}`),
-      messageId: MessageId.make(`bot-compact:${bot.id}:${source.key}`),
+      commandId: CommandId.make(`bot-compact:${bot.id}:${key}`),
+      messageId: MessageId.make(`bot-compact:${bot.id}:${key}`),
       threadId: bot.mainThreadId,
       text: IDLE_COMPACTION_TEXT,
       attachments: [],
       mode: "queue",
-      createdBy: source.createdBy,
-      creationSource: source.createdBy === "user" ? "web" : "server",
+      createdBy: "user",
+      creationSource: "web",
     })
     .pipe(Effect.mapError(toBotError("Could not compact the bot's thread.", bot.id)));
+  return bot;
 });
 
 /** Sends a message from one thread's agent to a bot's main thread. */
@@ -136,58 +215,124 @@ export const sendToBot = Effect.fn("botActions.sendToBot")(function* (
   return sent.delivery;
 });
 
+const isBotChatThread = (bot: Bot, threadId: ThreadId) =>
+  bot.mainThreadId === threadId || bot.chats.some((chat) => chat.threadId === threadId);
+
 /**
- * Compacts a bot's main thread after a completed turn once its context passes the threshold, so
- * the one long-lived thread stays small. The bot's memory carries what compaction drops.
+ * After each finished turn of a bot's main thread or separate chat, notes its title and last
+ * reply, which the bot's other chats read as their recent-chats note.
  */
-export const runAutoCompaction = Effect.gen(function* () {
+export const runChatActivity = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const bots = yield* BotService;
 
-  const compactIfDue = Effect.fn("botActions.compactIfDue")(
-    function* (threadId: ThreadId, run: { readonly id: RunId; readonly userMessageId: MessageId }) {
+  const record = Effect.fn("botActions.recordChatActivity")(
+    function* (threadId: ThreadId) {
       const { bots: all } = yield* bots.list();
-      const bot = all.find((candidate) => candidate.mainThreadId === threadId);
-      if (bot === undefined || !bot.autoCompact) return;
-      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
-      if (thread.activeProviderThreadId === null) return;
-      const active = [thread.activeProviderThreadId];
-      // The main thread lives forever, so read only this run's message and the latest usage.
-      const records = yield* orchestrator.getThreadRecords(
+      if (!all.some((bot) => isBotChatThread(bot, threadId))) return;
+      const { thread, messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["assistant"],
+        recentMessageLimit: 1,
+      });
+      const reply = messages.findLast((message) => !message.streaming);
+      yield* bots.recordChatActivity({
         threadId,
-        ["messages", "providerThreads", "providerTurns"],
-        {
-          messageRunIds: [run.id],
-          providerThreadIds: active,
-          providerTurnThreadIds: active,
-          latestProviderTurnUsageOnly: true,
-        },
-      );
-      const message = records.messages.find((candidate) => candidate.id === run.userMessageId);
-      if (message === undefined || message.text.trim().toLowerCase() === IDLE_COMPACTION_TEXT)
-        return;
-      const providerThread = records.providerThreads.find(
-        (candidate) => candidate.id === records.thread.activeProviderThreadId,
-      );
-      if (providerThread === undefined || !COMPACTING_DRIVERS.has(providerThread.driver)) return;
-      const latestUsage = records.providerTurns
-        .filter((turn) => turn.providerThreadId === providerThread.id)
-        .flatMap((turn) => (turn.tokenUsage === undefined ? [] : [turn.tokenUsage]))
-        .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-      if ((latestUsage?.usedTokens ?? 0) < BOT_AUTO_COMPACT_MIN_TOKENS) return;
-      yield* compactBot(bot, { createdBy: "agent", key: `auto:${run.id}` });
+        title: thread.title,
+        lastReply: reply?.text ?? null,
+        at: DateTime.toEpochMillis(yield* DateTime.now),
+      });
     },
     (effect, threadId) =>
       effect.pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("bot auto-compaction skipped", { threadId, cause }),
+          Effect.logWarning("bot chat activity skipped", { threadId, cause }),
         ),
       ),
   );
 
   yield* Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
     event.type === "run.updated" && event.payload.status === "completed"
-      ? compactIfDue(event.threadId, event.payload)
+      ? record(event.threadId)
       : Effect.void,
+  );
+});
+
+/** True when the thread has nothing running, waiting or asking, so closing it loses nothing. */
+const threadIsIdle = Effect.fn("botActions.threadIsIdle")(function* (
+  thread: OrchestrationV2AppThread,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { runs, runtimeRequests } = yield* orchestrator.getThreadRecords(
+    thread.id,
+    ["runs", "runtimeRequests"],
+    { runStatuses: ACTIVE_RUN_STATUSES },
+  );
+  return runs.length === 0 && !runtimeRequests.some((request) => request.status === "pending");
+});
+
+/**
+ * At start and then daily: closes (settles) a bot's finished separate chats once they have been
+ * quiet for a week, and keeps every main thread from settling on its own.
+ */
+export const runChatSweep = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const bots = yield* BotService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+
+  const sweepChat = Effect.fn("botActions.sweepChat")(
+    function* (bot: Bot, threadId: ThreadId) {
+      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+      if (
+        thread.archivedAt !== null ||
+        thread.settledAt !== null ||
+        thread.settledOverride === "settled" ||
+        thread.pinnedAt != null
+      )
+        return;
+      const now = yield* DateTime.now;
+      const activity = Math.max(
+        DateTime.toEpochMillis(thread.createdAt),
+        DateTime.toEpochMillis(thread.updatedAt),
+      );
+      if (DateTime.toEpochMillis(now) - activity < QUIET_BOT_CHAT_CLOSE_MS) return;
+      if (!(yield* threadIsIdle(thread))) return;
+      yield* threads.dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make(`bot-chat-close:${threadId}:${yield* newId}`),
+        threadId,
+        snapshotAt: now,
+      });
+      yield* Effect.logInfo("closed a quiet bot chat", { botId: bot.id, threadId });
+    },
+    (effect, _bot, threadId) =>
+      effect.pipe(
+        Effect.catch((cause) => Effect.logWarning("bot chat sweep skipped", { threadId, cause })),
+      ),
+  );
+
+  const keepOpen = Effect.fn("botActions.keepOpen")(
+    function* (bot: Bot) {
+      const { thread } = yield* orchestrator.getThreadRecords(bot.mainThreadId, []);
+      if (thread.autoSettleDisabledAt == null) yield* keepMainThreadOpen(bot.mainThreadId);
+    },
+    (effect, bot) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("could not keep a bot's main thread open", { botId: bot.id, cause }),
+        ),
+      ),
+  );
+
+  const sweep = Effect.gen(function* () {
+    const { bots: all } = yield* bots.list();
+    for (const bot of all) {
+      yield* keepOpen(bot);
+      for (const chat of bot.chats) yield* sweepChat(bot, chat.threadId);
+    }
+  }).pipe(Effect.catch((cause) => Effect.logWarning("bot chat sweep failed", { cause })));
+
+  yield* sweep.pipe(
+    Effect.delay(Duration.seconds(30)),
+    Effect.repeat(Schedule.spaced(Duration.hours(24))),
   );
 });

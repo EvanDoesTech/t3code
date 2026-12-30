@@ -31,13 +31,90 @@ export const BotIcon = Schema.Union([
 ]);
 export type BotIcon = typeof BotIcon.Type;
 
-/** `memory` is what the bot keeps for itself; `crew` is what every thread it spawns follows. */
-export const BotMemoryFile = Schema.Literals(["memory", "crew"]);
+/**
+ * `memory` is the bot's MEMORY.md, `crew` what every thread it spawns follows, and `topic` one of
+ * its topic files (memory/<topic>.md), which hold the details MEMORY.md points to.
+ */
+export const BotMemoryFile = Schema.Literals(["memory", "crew", "topic"]);
 export type BotMemoryFile = typeof BotMemoryFile.Type;
 
 /** Every turn of the bot or its crew carries this text, so it stays well under a context window. */
 export const BOT_MEMORY_MAX_LENGTH = 32_000;
 export const BotMemoryText = Schema.String.check(Schema.isMaxLength(BOT_MEMORY_MAX_LENGTH));
+
+/** Lines of MEMORY.md a turn loads; the rest stays stored for the bot to read. */
+export const BOT_MEMORY_INDEX_LINE_CAP = 200;
+
+/** Topic file names: lowercase words joined by "-", as in memory/release-steps.md. */
+export const BOT_TOPIC_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const BotTopicName = Schema.String.check(Schema.isPattern(BOT_TOPIC_NAME_PATTERN));
+export type BotTopicName = typeof BotTopicName.Type;
+
+/** The topic file tidy-up moves retired MEMORY.md lines to. */
+export const BOT_MEMORY_ARCHIVE_TOPIC = "archive";
+
+export const BotTopic = Schema.Struct({
+  name: BotTopicName,
+  text: Schema.String,
+  updatedAt: IsoDateTime,
+});
+export type BotTopic = typeof BotTopic.Type;
+
+/** A separate chat of the bot: it shares the bot's memory, apart from its main thread. */
+export const BotChat = Schema.Struct({
+  threadId: ThreadId,
+  createdAt: IsoDateTime,
+});
+export type BotChat = typeof BotChat.Type;
+
+const BOT_TIDY_UP_EVERY = ["night", "week"] as const;
+export const BotTidyUpEvery = Schema.Literals(BOT_TIDY_UP_EVERY);
+export type BotTidyUpEvery = typeof BotTidyUpEvery.Type;
+export const BOT_TIDY_UP_DEFAULT_AT = "03:00";
+const BOT_TIDY_UP_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** When the bot tidies its memory: on by default, each night at 3:00 AM local time. */
+export const BotTidyUpSetting = Schema.Struct({
+  on: Schema.Boolean,
+  every: BotTidyUpEvery,
+  /** Local start time, "HH:MM". */
+  at: Schema.String.check(Schema.isPattern(BOT_TIDY_UP_TIME_PATTERN)),
+});
+export type BotTidyUpSetting = typeof BotTidyUpSetting.Type;
+
+/** What one tidy-up changed. */
+export const BotTidyUpSummary = Schema.Struct({
+  at: IsoDateTime,
+  tookMs: Schema.Number,
+  chats: Schema.Number,
+  /** Facts it added from the owner's chats. */
+  learned: Schema.Array(Schema.String),
+  /** Facts a newer line replaced, moved to the archive marked so. */
+  replaced: Schema.Array(Schema.String),
+  filed: Schema.Array(Schema.Struct({ topic: Schema.String, count: Schema.Number })),
+  /** Old lines moved to the archive. */
+  moved: Schema.Number,
+  /** Repeats merged into one line. */
+  merged: Schema.Number,
+  undone: Schema.Boolean,
+  /** Undo is offered while memory is as the tidy-up left it. */
+  undoable: Schema.Boolean,
+});
+export type BotTidyUpSummary = typeof BotTidyUpSummary.Type;
+
+export const BotTidyUpStatus = Schema.Struct({
+  setting: BotTidyUpSetting,
+  /** The last tidy-up that changed something. */
+  last: Schema.NullOr(BotTidyUpSummary),
+  running: Schema.Boolean,
+  /** Why it turned itself off after failing too often, when it did. */
+  turnedOff: Schema.NullOr(Schema.String),
+  /** The last run's failure, when it failed. */
+  error: Schema.NullOr(Schema.String),
+  /** When a run last finished, whether or not it changed anything. */
+  lastRunAt: Schema.NullOr(IsoDateTime),
+});
+export type BotTidyUpStatus = typeof BotTidyUpStatus.Type;
 
 export const Bot = Schema.Struct({
   id: BotId,
@@ -48,8 +125,11 @@ export const Bot = Schema.Struct({
   mainThreadId: ThreadId,
   memory: Schema.String,
   crewMemory: Schema.String,
-  /** Compacts the main thread after a turn once its context passes the threshold. */
-  autoCompact: Schema.Boolean,
+  /** memory/<topic>.md files, the archive among them. */
+  topics: Schema.Array(BotTopic),
+  /** Its separate chats, newest first; a former main thread stays as one. */
+  chats: Schema.Array(BotChat),
+  tidyUp: BotTidyUpStatus,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -63,6 +143,8 @@ export const BotMemoryEditor = Schema.Union([
     /** The bot whose main thread or crew made the edit, when one did. */
     botId: Schema.optional(BotId),
   }),
+  /** The bot's nightly tidy-up. */
+  Schema.Struct({ kind: Schema.Literal("tidyUp") }),
 ]);
 export type BotMemoryEditor = typeof BotMemoryEditor.Type;
 
@@ -70,6 +152,8 @@ export const BotMemoryEdit = Schema.Struct({
   id: TrimmedNonEmptyString,
   botId: BotId,
   file: BotMemoryFile,
+  /** The topic file, when `file` is `topic`. */
+  topic: Schema.optional(BotTopicName),
   editor: BotMemoryEditor,
   before: Schema.String,
   after: Schema.String,
@@ -98,13 +182,21 @@ export const BotUpdateInput = Schema.Struct({
   id: BotId,
   name: Schema.optionalKey(BotName),
   icon: Schema.optionalKey(BotIcon),
-  autoCompact: Schema.optionalKey(Schema.Boolean),
+  tidyUp: Schema.optionalKey(
+    Schema.Struct({
+      on: Schema.optionalKey(Schema.Boolean),
+      every: Schema.optionalKey(BotTidyUpEvery),
+      at: Schema.optionalKey(Schema.String.check(Schema.isPattern(BOT_TIDY_UP_TIME_PATTERN))),
+    }),
+  ),
 });
 export type BotUpdateInput = typeof BotUpdateInput.Type;
 
 export const BotSetMemoryInput = Schema.Struct({
   id: BotId,
   file: BotMemoryFile,
+  /** The topic file, when `file` is `topic`; saving empty text deletes it. */
+  topic: Schema.optionalKey(BotTopicName),
   text: BotMemoryText,
 });
 export type BotSetMemoryInput = typeof BotSetMemoryInput.Type;
@@ -114,6 +206,9 @@ export type BotIdInput = typeof BotIdInput.Type;
 
 export const BotResult = Schema.Struct({ bot: Bot });
 export type BotResult = typeof BotResult.Type;
+
+export const BotNewChatResult = Schema.Struct({ bot: Bot, threadId: ThreadId });
+export type BotNewChatResult = typeof BotNewChatResult.Type;
 
 export const BotDeleteResult = Schema.Struct({ id: BotId });
 export type BotDeleteResult = typeof BotDeleteResult.Type;
