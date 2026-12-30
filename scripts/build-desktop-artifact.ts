@@ -2902,8 +2902,11 @@ export function isDesktopPreviewVersion(version: string): boolean {
   return /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version);
 }
 
+// This fork's builds wear the blue blueprint icon instead of the black release icon, so an
+// installed fork build never passes for the upstream app. Nightly keeps its own icon.
 export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
-  return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
+  const brand = resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
+  return brand === "production" ? "development" : brand;
 }
 
 export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
@@ -2916,9 +2919,9 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
   }
 
   return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-    linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-    windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
+    macIconPng: BRAND_ASSET_PATHS.developmentDesktopIconPng,
+    linuxIconPng: BRAND_ASSET_PATHS.developmentUniversalIconPng,
+    windowsIconIco: BRAND_ASSET_PATHS.developmentWindowsIconIco,
   };
 }
 
