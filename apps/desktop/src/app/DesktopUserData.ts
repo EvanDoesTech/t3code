@@ -43,9 +43,11 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
       return path.resolve(input.userDataDirectoryOverride);
     }
+    // The fork's profile is "t3code-fork" so it never shares one with the official app
+    // ("t3code-v2"): a shared profile would also share Electron's single-instance lock.
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
+      : { current: "t3code-fork", legacy: "t3code-v2" };
     const destinationPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
@@ -58,6 +60,16 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
         );
     if (input.isDevelopment) {
       return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
+    }
+    // Before the fork had its own profile it ran in "t3code-v2". Move that profile over whole,
+    // so sign-ins and browser partitions come along and the official app starts clean.
+    // Nothing holds it open yet: this runs before Chromium opens a profile.
+    if (!(yield* inspect(destinationPath)) && (yield* inspect(legacyPath))) {
+      const moved = yield* fs.rename(legacyPath, destinationPath).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (moved) return destinationPath;
     }
     // Chromium databases require their own profile for each running version.
     if (input.platform !== "win32") return destinationPath;
